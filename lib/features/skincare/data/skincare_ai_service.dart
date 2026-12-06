@@ -2,8 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:image_picker/image_picker.dart';
+
 import '../domain/skincare_models.dart';
 import '../domain/skincare_rules.dart';
+
+typedef SkinPackagingRead = ({
+  SkinProduct product,
+  String text,
+  bool fullIngredients,
+});
 
 class SkincareAiService {
   SkincareAiService({this.tokenProvider, HttpClient? client})
@@ -43,6 +51,15 @@ class SkincareAiService {
         if (response.statusCode == 401 || response.statusCode == 403) {
           throw StateError('AI 登录已失效，请重新登录');
         }
+        if (response.statusCode == 429) {
+          throw StateError('AI 服务请求过多或额度不足，请稍后重试');
+        }
+        if (response.statusCode == 503) {
+          throw StateError('护肤 AI 服务暂不可用，请检查管理页的功能配置');
+        }
+        if (response.statusCode == 504) {
+          throw StateError('护肤 AI 响应超时，请重试');
+        }
         if (response.statusCode != 200) {
           throw StateError('护肤 AI 请求失败（${response.statusCode}）');
         }
@@ -57,37 +74,57 @@ class SkincareAiService {
     }
   }
 
-  Future<SkinProduct> identify(String path) async {
-    final file = File(path);
-    if (await file.length() > 8 * 1024 * 1024) throw StateError('图片请小于 8MB');
+  Future<SkinPackagingRead> identify(XFile file, {required bool label}) async {
+    if (await file.length() > 8 * 1024 * 1024) {
+      throw StateError('图片请小于 8MB');
+    }
     final bytes = await file.readAsBytes();
-    final mime = bytes.length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50
-        ? 'image/png'
-        : 'image/jpeg';
+    final String mime;
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xff &&
+        bytes[1] == 0xd8 &&
+        bytes[2] == 0xff) {
+      mime = 'image/jpeg';
+    } else if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4e &&
+        bytes[3] == 0x47) {
+      mime = 'image/png';
+    } else if (bytes.length >= 12 &&
+        ascii.decode(bytes.sublist(0, 4), allowInvalid: true) == 'RIFF' &&
+        ascii.decode(bytes.sublist(8, 12), allowInvalid: true) == 'WEBP') {
+      mime = 'image/webp';
+    } else {
+      throw StateError('图片格式无法识别，请拍照或选择 JPG、PNG、WebP 图片');
+    }
     final data = await _post('identify', {
       'image': 'data:$mime;base64,${base64Encode(bytes)}',
+      'side': label ? 'label' : 'front',
     });
     final raw = object(data['product']);
-    if (raw['name'] is! String || (raw['name'] as String).trim().isEmpty) {
-      throw StateError('没有识别到产品名称，请补拍清晰包装');
-    }
-    // Only retain packaging observations. The model cannot claim verification.
-    return SkinProduct(
+    String read(String key) => (raw[key] as String?)?.trim() ?? '';
+    final product = SkinProduct(
       id: skinId(),
-      name: raw['name'] as String,
-      brand: raw['brand'] as String? ?? '',
+      name: read('name'),
+      brand: read('brand'),
       category: skinCategories.contains(raw['category'])
-          ? raw['category'] as String
+          ? read('category')
           : '其他',
-      region: raw['region'] as String? ?? '',
-      size: raw['size'] as String? ?? '',
-      barcode: raw['barcode'] as String? ?? '',
+      region: read('region'),
+      formula: read('formula'),
+      size: read('size'),
+      barcode: read('barcode'),
       evidence: 'ai',
-      source: '用户包装照片 · AI 提取待核实',
-      image: path,
+      source: '包装照片 · AI 提取',
       ingredients: strings(raw['ingredients']),
-      instructions: raw['instructions'] as String? ?? '',
-      cautions: raw['cautions'] as String? ?? '包装信息待核实',
+      instructions: read('instructions'),
+      cautions: read('cautions'),
+    );
+    return (
+      product: product,
+      text: read('visibleText'),
+      fullIngredients: label && raw['ingredientsComplete'] == true,
     );
   }
 
@@ -95,11 +132,22 @@ class SkincareAiService {
     SkinProfile profile,
     List<SkinProduct> products,
   ) async {
+    final eligible = products
+        .where((p) => p.usable && SkincareRules.canPlan(p))
+        .toList();
+    if (eligible.isEmpty) {
+      throw StateError('请先在护肤柜核对至少一款产品的包装或资料版本');
+    }
     final data = await _post('plan', {
       'profile': profile.toJson(),
-      'products': products
-          .where((p) => p.usable)
-          .map((p) => p.toJson())
+      'products': eligible
+          .map(
+            (p) => p.toJson()
+              ..remove('image')
+              ..remove('labelImage')
+              ..remove('labelText')
+              ..remove('frontText'),
+          )
           .toList(),
     });
     final plan = SkinPlan.fromJson({
