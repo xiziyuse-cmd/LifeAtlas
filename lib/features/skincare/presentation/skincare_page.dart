@@ -540,7 +540,7 @@ class SkincarePageState extends State<SkincarePage>
                   leading: const CircleAvatar(child: Icon(Icons.spa_outlined)),
                   title: Text(p.name),
                   subtitle: Text(
-                    '${p.status} · ${p.trusted ? '资料已确认' : '资料待确认'}${p.expires.isNotEmpty ? ' · 到期 ${p.expires}' : ''}',
+                    '${p.status} · ${SkincareRules.canPlan(p) ? '资料已确认' : '资料待确认'}${p.expires.isNotEmpty ? ' · 到期 ${p.expires}' : ''}',
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => open(

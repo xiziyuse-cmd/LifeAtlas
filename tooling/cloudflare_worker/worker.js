@@ -182,10 +182,34 @@ async function handleRequest(request, env) {
 
   if (isSkinImage || isSkinPlan) {
     const input = isSkinPlan ? skinInput(body) : null;
-    const content = isSkinImage ? [{type:'text',text:'请提取此包装资料'}, {type:'image_url',image_url:{url:skinImage(body),detail:'high'}}] : JSON.stringify(input);
-    const result = await requestArk({arkApiKey,arkBaseUrl,serviceName:'护肤助手',requestBody:{model:featureConfig.skincare.model,messages:[{role:'system',content:isSkinImage?SKIN_IDENTIFY_PROMPT:SKIN_PLAN_PROMPT},{role:'user',content}],temperature:0.1,max_tokens:5000,response_format:{type:'json_object'}}});
-    const data=extractModelJson(result);
-    return jsonResponse(200,{...(isSkinImage?skinIdentified(data):skinPlanned(data,input)),promptVersion:'skincare-v1',model:result.model,usage:result.usage||null});
+    const content = isSkinImage ? [
+      {type: 'text', text: body.side === 'label'
+        ? '这是成分及用法背标。优先抄录完整成分表、使用说明、注意事项与条码。看不到产品名可留空。'
+        : '这是产品包装。优先抄录品牌、完整名称、规格和包装可见的版本。'},
+      {type: 'image_url', image_url: {url: skinImage(body), detail: 'high'}},
+    ] : JSON.stringify(input);
+    const result = await requestArk({
+      arkApiKey,
+      arkBaseUrl,
+      serviceName: isSkinImage ? '护肤包装识别' : '护肤计划',
+      requestBody: {
+        model: featureConfig.skincare.model,
+        messages: [
+          {role: 'system', content: isSkinImage ? SKIN_IDENTIFY_PROMPT : SKIN_PLAN_PROMPT},
+          {role: 'user', content},
+        ],
+        temperature: 0.1,
+        max_tokens: 5000,
+        response_format: {type: 'json_object'},
+      },
+    });
+    const data = extractModelJson(result);
+    return jsonResponse(200, {
+      ...(isSkinImage ? skinIdentified(data) : skinPlanned(data, input)),
+      promptVersion: 'skincare-v2',
+      model: result.model,
+      usage: result.usage || null,
+    });
   }
   if (isKitchenRecommendation) {
     const input = normalizeKitchenInput(body);

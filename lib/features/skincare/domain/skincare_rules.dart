@@ -9,9 +9,21 @@ class SkincareRules {
       p.active.isNotEmpty ||
       ['精华', '去角质', '面膜', '其他'].contains(p.category) ||
       RegExp(
-        r'retin|视黄|维a|水杨|果酸|焕肤|去角质|祛痘',
+        r'retin|视黄|维a|水杨|salicylic|果酸|glycolic|mandelic|过氧化苯甲酰|benzoyl peroxide|焕肤|去角质|祛痘',
         caseSensitive: false,
       ).hasMatch('${p.name} ${p.ingredients.join(' ')}');
+  static bool canConfirmLabel(SkinProduct p) =>
+      p.evidence == 'packaging' &&
+      p.name.trim().isNotEmpty &&
+      p.labelImage.isNotEmpty &&
+      p.ingredients.any((i) => i.trim().isNotEmpty) &&
+      p.instructions.trim().isNotEmpty &&
+      const ['洁面', '乳液', '面霜', '防晒'].contains(p.category) &&
+      !isActive(p);
+
+  static bool canPlan(SkinProduct p) =>
+      p.trusted || (p.versionConfirmed && canConfirmLabel(p));
+
   static List<String> validate(
     SkinPlan plan,
     List<SkinProduct> products,
@@ -42,7 +54,7 @@ class SkincareRules {
             step.area.trim().isEmpty) {
           errors.add('步骤用量、部位或护理日不完整');
         }
-        if (!p.trusted) errors.add('${p.name} 的地区和资料版本需要核实');
+        if (!canPlan(p)) errors.add('${p.name} 的包装或资料版本需要核实');
         if (isActive(p) &&
             (!p.trusted || p.instructions.isEmpty || p.active.isEmpty)) {
           errors.add('${p.name} 的功效用法尚未核实');
@@ -91,7 +103,7 @@ class SkincareRules {
             .where(
               (p) =>
                   p.usable &&
-                  p.trusted &&
+                  canPlan(p) &&
                   !isActive(p) &&
                   order.containsKey(p.category),
             )
@@ -99,7 +111,7 @@ class SkincareRules {
           ..sort((a, b) => order[a.category]!.compareTo(order[b.category]!));
     final seen = <String>{};
     final selected = valid.where((p) => seen.add(p.category)).toList();
-    if (selected.isEmpty) throw StateError('请先添加并确认至少一款基础护理产品的资料版本');
+    if (selected.isEmpty) throw StateError('请先添加至少一款基础护理产品，并核对产品库资料或完整背标');
     SkinStep step(SkinProduct p) => SkinStep(
       productId: p.id,
       name: p.name,

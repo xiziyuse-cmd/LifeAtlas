@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lifeatlas/features/skincare/application/skincare_reminders.dart';
 import 'package:lifeatlas/features/skincare/data/skincare_ai_service.dart';
 import 'package:lifeatlas/features/skincare/data/skincare_repository.dart';
@@ -13,6 +14,24 @@ class NoNotifications extends SkincareReminders {
   NoNotifications(super.repository);
   @override
   bool get supported => false;
+}
+
+class LabelReader extends SkincareAiService {
+  @override
+  Future<SkinPackagingRead> identify(XFile file, {required bool label}) async {
+    if (!label) throw StateError('应识别背标');
+    return (
+      product: SkinProduct(
+        id: 'observation',
+        name: '',
+        category: '面霜',
+        ingredients: ['甘油'],
+        instructions: '涂于面部',
+      ),
+      text: '成分：甘油',
+      fullIngredients: true,
+    );
+  }
 }
 
 void main() {
@@ -34,14 +53,82 @@ void main() {
       expect(find.textContaining('美国官网'), findsWidgets);
       expect(find.byType(TextField), findsNWidgets(2)); // search and name only
       await tester.scrollUntilVisible(
-        find.text('已核对地区、产品版本和包装说明一致'),
+        find.text('已核对手中包装与产品库的地区、版本和说明一致'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('已核对地区、产品版本和包装说明一致'), findsOneWidget);
+      expect(find.text('已核对手中包装与产品库的地区、版本和说明一致'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('a product can be saved using only its name', (tester) async {
+    final repo = MemorySkinRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SkinProductPage(repository: repo, ai: SkincareAiService()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动填写产品名称'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, ' 未收录产品 ');
+    final save = find.text('确认并保存到护肤柜');
+    await tester.scrollUntilVisible(
+      save,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final product = (await repo.products()).single;
+    expect(product.name, '未收录产品');
+    expect(SkincareRules.canPlan(product), isFalse);
+  });
+
+  testWidgets('back label without a name supplements an existing item', (
+    tester,
+  ) async {
+    final repo = MemorySkinRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SkinProductPage(
+          repository: repo,
+          ai: LabelReader(),
+          product: SkinProduct(
+            id: 'mine',
+            name: '我的面霜',
+            labelImage: '/test-label.png',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重新识别'));
+    await tester.pumpAndSettle();
+    final confirmation = find.text('已核对名称、完整成分和用法与手中包装一致');
+    await tester.scrollUntilVisible(
+      confirmation,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(confirmation);
+    await tester.pumpAndSettle();
+    final save = find.text('确认并保存到护肤柜');
+    await tester.scrollUntilVisible(
+      save,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final product = (await repo.products()).single;
+    expect(product.id, 'mine');
+    expect(product.name, '我的面霜');
+    expect(product.ingredients, ['甘油']);
+    expect(product.labelText, '成分：甘油');
+    expect(SkincareRules.canPlan(product), isTrue);
+  });
+
   testWidgets(
     'rule plan preview activates then execution persists a completed session',
     (tester) async {

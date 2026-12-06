@@ -7,6 +7,7 @@ import '../../kitchen/domain/kitchen_export.dart';
 import '../../kitchen/domain/shopping_list.dart';
 import '../../skincare/data/skincare_repository.dart';
 import '../../skincare/domain/skincare_models.dart';
+import '../../skincare/domain/skincare_rules.dart';
 import '../../wardrobe/data/wardrobe_repository.dart';
 import '../../wardrobe/domain/models/clothing_parameter.dart';
 import '../domain/search_document.dart';
@@ -318,7 +319,7 @@ class SearchRepository {
         image: p.image,
         sourceUrl: p.source,
         time: p.verifiedAt,
-        source: '你的护肤柜 · ${p.trusted ? '版本已确认' : '资料待核实'}',
+        source: '你的护肤柜 · ${SkincareRules.canPlan(p) ? '资料已核对' : '资料待核实'}',
         keywords: [p.brand, p.category, ...p.ingredients],
         body:
             '${p.brand} · ${p.category} · ${p.size}\n状态：${p.status}\n'

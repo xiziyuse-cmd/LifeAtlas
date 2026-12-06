@@ -27,7 +27,7 @@
 ## 通过 Cloudflare 网页部署
 
 1. 打开独立 Worker `lifeatlas-ai-proxy` 的“编辑代码”。
-2. 用本目录的 `worker.js` 替换入口，同时添加同目录模块 `kitchen.js`。入口保留 `import ... from './kitchen.js'`。
+2. 用本目录的 `worker.js` 替换入口，同时上传同目录的 `kitchen.js` 和 `skincare.js`。入口保留对两个模块的导入。
 3. 点击“部署”。
 4. 访问 `https://<你的 Worker 域名>/health`，确认返回 `status: ok`。
 
@@ -69,3 +69,7 @@ flutter build apk --release --dart-define=LIFEATLAS_AI_PROXY_URL=https://<你的
 `worker.js` 新增 `hip_circumference_min/max`、`thigh_circumference_min/max` 白名单和范围识别提示词，保留旧单值键兼容旧版客户端。只出现一端时不生成另一端。18 项本地 Worker 测试通过。
 
 此独立 Worker 不随 Android APK 自动部署。本轮源代码已准备，尚未取得可用的线上部署会话；不能把 APK 发布或健康检查视作新提示词已上线。通过原有 Cloudflare 部署通道更新入口，保留 `kitchen.js`、`skincare.js` 模块及所有已有密钥/功能配置，之后在账号登录状态下验证真实图片返回上下限。
+
+### 包装资料补拍（2.5.6）
+
+`/v1/skincare/identify` 的 `side` 可传 `front` 或 `label`。响应 `skincare-v2` 保留缺少品名的部分识别结果，返回可读原文和完整成分表标记。新版 App 与 Worker 配套更新；Worker 同时保留原有图片及计划路由，代入计划前仍由客户端和代理双重校验。

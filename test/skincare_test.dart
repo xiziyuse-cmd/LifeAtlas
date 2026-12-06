@@ -51,6 +51,37 @@ void main() {
       );
     },
   );
+  test('only confirmed basic products with complete label data can plan', () {
+    final product = SkinProduct(
+      id: 'label',
+      name: '包装面霜',
+      category: '面霜',
+      labelImage: 'back.png',
+      ingredients: ['甘油'],
+      instructions: '按需涂于面部',
+      evidence: 'packaging',
+      versionConfirmed: true,
+    );
+    final profile = SkinProfile(goals: ['保湿补水']);
+    final restored = SkinProduct.fromJson(product.toJson());
+    expect(
+      SkincareRules.basic([restored], profile).morning.single.productId,
+      'label',
+    );
+    for (final changes in <Map<String, dynamic>>[
+      {'versionConfirmed': false},
+      {'instructions': ''},
+      {'labelImage': ''},
+      {'category': '精华'},
+      {
+        'ingredients': ['水杨酸'],
+      },
+      {'evidence': 'community'},
+    ]) {
+      expect(SkincareRules.canPlan(product.copy(changes)), isFalse);
+    }
+  });
+
   test(
     'rules block invented ids, retinol mornings, consecutive days, unstable skin and unknowns',
     () {
