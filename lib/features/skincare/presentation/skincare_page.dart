@@ -147,9 +147,7 @@ class SkincarePageState extends State<SkincarePage>
       }
     } catch (e) {
       if (mounted) {
-        final message = e is StateError
-            ? e.message
-            : '护肤计划生成失败，请重试';
+        final message = e is StateError ? e.message : '护肤计划生成失败，请重试';
         setState(() {
           if (basic) {
             error = message;
