@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -34,7 +36,84 @@ class LabelReader extends SkincareAiService {
   }
 }
 
+class DisconnectedPlanClient implements HttpClient {
+  int attempts = 0;
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) async {
+    attempts++;
+    throw HttpException(
+      'Connection closed before full header was received',
+      uri: url,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  testWidgets('disconnected AI plan can retry or preview basic rules', (
+    tester,
+  ) async {
+    final repo = MemorySkinRepository();
+    await repo.saveSetting('profile', SkinProfile(goals: ['保湿补水']).toJson());
+    await repo.saveProduct(
+      SkinProduct(
+        id: 'cream',
+        name: '测试面霜',
+        category: '面霜',
+        evidence: 'verified',
+        versionConfirmed: true,
+        instructions: '按需保湿',
+      ),
+    );
+    final client = DisconnectedPlanClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SkincarePage(
+            repository: repo,
+            ai: SkincareAiService(
+              tokenProvider: () async => 'test',
+              client: client,
+            ),
+            reminders: NoNotifications(repo),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final generate = find.text('AI 生成计划');
+    await tester.scrollUntilVisible(
+      generate,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(generate);
+    await tester.pumpAndSettle();
+    final retry = find.text('重试 AI 生成');
+    await tester.scrollUntilVisible(
+      retry,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(client.attempts, 1);
+    expect(find.text('与护肤 AI 的连接中断，请重试或切换网络'), findsOneWidget);
+    expect(find.textContaining('workers.dev'), findsNothing);
+
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(client.attempts, 2);
+
+    final basic = find.text('使用基础规则');
+    await tester.ensureVisible(basic);
+    await tester.tap(basic);
+    await tester.pumpAndSettle();
+    expect(find.text('计划预览'), findsOneWidget);
+    expect(await repo.activePlan(), isNull);
+  });
+
   testWidgets(
     'product search confirms source without ingredient entry fields',
     (tester) async {

@@ -69,6 +69,10 @@ class SkincareAiService {
       throw StateError('识别或生成超时，请重试');
     } on SocketException {
       throw StateError('无法连接护肤 AI，请检查网络');
+    } on HttpException {
+      throw StateError('与护肤 AI 的连接中断，请重试或切换网络');
+    } on HandshakeException {
+      throw StateError('无法建立护肤 AI 的安全连接，请检查网络后重试');
     } on FormatException {
       throw StateError('AI 返回格式不完整，请重试');
     }

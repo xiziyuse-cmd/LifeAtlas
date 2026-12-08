@@ -33,6 +33,7 @@ class SkincarePageState extends State<SkincarePage>
   DateTime date = DateTime.now();
   bool loading = true, generating = false;
   String? error;
+  String? aiPlanError;
   @override
   void initState() {
     super.initState();
@@ -119,6 +120,7 @@ class SkincarePageState extends State<SkincarePage>
   }
 
   Future<void> generate({bool basic = false}) async {
+    if (generating) return;
     if (profile == null ||
         profile!.goals.isEmpty ||
         products.where((p) => p.usable).isEmpty) {
@@ -128,6 +130,7 @@ class SkincarePageState extends State<SkincarePage>
     setState(() {
       generating = true;
       error = null;
+      aiPlanError = null;
     });
     try {
       final result = basic
@@ -143,7 +146,18 @@ class SkincarePageState extends State<SkincarePage>
         );
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) {
+        final message = e is StateError
+            ? e.message
+            : '护肤计划生成失败，请重试';
+        setState(() {
+          if (basic) {
+            error = message;
+          } else {
+            aiPlanError = message;
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => generating = false);
     }
@@ -352,7 +366,7 @@ class SkincarePageState extends State<SkincarePage>
                 ],
               ),
             ),
-          if (error != null)
+          if (error != null || aiPlanError != null)
             Card(
               color: Theme.of(context).colorScheme.errorContainer,
               child: Padding(
@@ -360,8 +374,20 @@ class SkincarePageState extends State<SkincarePage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(error!),
-                    TextButton(onPressed: reload, child: const Text('重试')),
+                    Text(error ?? aiPlanError!),
+                    if (error == null) ...[
+                      TextButton(
+                        onPressed: generating ? null : () => generate(),
+                        child: const Text('重试 AI 生成'),
+                      ),
+                      TextButton(
+                        onPressed: generating
+                            ? null
+                            : () => generate(basic: true),
+                        child: const Text('使用基础规则'),
+                      ),
+                    ] else
+                      TextButton(onPressed: reload, child: const Text('重试')),
                   ],
                 ),
               ),
