@@ -21,9 +21,33 @@ class KitchenRepository {
       where: 'setting_key = ?',
       whereArgs: ['kitchen_shopping_list'],
     );
-    return rows.isEmpty
-        ? const ShoppingListState()
-        : ShoppingListState.decode(rows.single['setting_value'] as String);
+    if (rows.isEmpty) return const ShoppingListState();
+    final saved = ShoppingListState.decode(
+      rows.single['setting_value'] as String,
+    );
+    final start = DateTime.tryParse(saved.menuStart ?? '');
+    if (start == null) return saved;
+    final end = DateTime(start.year, start.month, start.day + 6);
+    final remaining = await db.rawQuery(
+      '''
+      SELECT p.recipe_id, SUM(p.portions) AS portions
+      FROM meal_plan p LEFT JOIN meal_log l ON l.day=p.day AND l.recipe_id=p.recipe_id
+      WHERE p.day BETWEEN ? AND ? AND p.day>=? AND l.entry_id IS NULL
+      GROUP BY p.recipe_id
+    ''',
+      [kitchenDate(start), kitchenDate(end), kitchenDate(DateTime.now())],
+    );
+    final servings = {
+      for (final row in remaining)
+        row['recipe_id'] as int: row['portions'] as int,
+    };
+    if (servings.values.any((n) => n > 99)) throw StateError('单道菜合计不能超过 99 份');
+    return ShoppingListState(
+      recipeIds: servings.keys.toSet(),
+      servings: servings,
+      prepared: saved.prepared,
+      menuStart: saved.menuStart,
+    );
   }
 
   Future<void> saveShoppingList(ShoppingListState state) async {

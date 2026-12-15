@@ -13,10 +13,12 @@ class ShoppingListPage extends StatefulWidget {
     required this.repository,
     this.recipeIds,
     this.menuServings,
+    this.menuStart,
   });
   final KitchenRepository repository;
   final Set<int>? recipeIds;
   final Map<int, int>? menuServings;
+  final String? menuStart;
 
   @override
   State<ShoppingListPage> createState() => _ShoppingListPageState();
@@ -66,6 +68,9 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
       };
       final validKeys = _items(ids, servings).map((item) => item.key).toSet();
       final selection = ShoppingListState(
+        menuStart:
+            widget.menuStart ??
+            (widget.recipeIds == null ? saved.menuStart : null),
         recipeIds: ids,
         servings: servings,
         prepared: saved.prepared.intersection(validKeys),
@@ -198,32 +203,38 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
                   ),
                 if (_selection.recipeIds.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  const Text('制作份数 · 以菜谱原始用量为一份'),
+                  Text(
+                    _selection.menuStart == null
+                        ? '制作份数 · 以菜谱原始用量为一份'
+                        : '按未做菜单汇总 · 如需改份数，请返回菜单',
+                  ),
                   for (final recipe in _recipes.where(
                     (r) => _selection.recipeIds.contains(r.id),
                   ))
                     Row(
                       children: [
                         Expanded(child: Text(recipe.name)),
-                        IconButton(
-                          key: ValueKey('servings-minus-${recipe.id}'),
-                          tooltip: '减少${recipe.name}份数',
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed:
-                              _saving || _selection.portions(recipe.id!) <= 1
-                              ? null
-                              : () => _changeServings(recipe.id!, -1),
-                        ),
+                        if (_selection.menuStart == null)
+                          IconButton(
+                            key: ValueKey('servings-minus-${recipe.id}'),
+                            tooltip: '减少${recipe.name}份数',
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed:
+                                _saving || _selection.portions(recipe.id!) <= 1
+                                ? null
+                                : () => _changeServings(recipe.id!, -1),
+                          ),
                         Text('${_selection.portions(recipe.id!)}份'),
-                        IconButton(
-                          key: ValueKey('servings-plus-${recipe.id}'),
-                          tooltip: '增加${recipe.name}份数',
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed:
-                              _saving || _selection.portions(recipe.id!) >= 99
-                              ? null
-                              : () => _changeServings(recipe.id!, 1),
-                        ),
+                        if (_selection.menuStart == null)
+                          IconButton(
+                            key: ValueKey('servings-plus-${recipe.id}'),
+                            tooltip: '增加${recipe.name}份数',
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed:
+                                _saving || _selection.portions(recipe.id!) >= 99
+                                ? null
+                                : () => _changeServings(recipe.id!, 1),
+                          ),
                       ],
                     ),
                 ],
@@ -288,6 +299,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
       _save(
         ShoppingListState(
           recipeIds: _selection.recipeIds,
+          menuStart: _selection.menuStart,
           prepared: prepared,
           servings: _selection.servings,
         ),

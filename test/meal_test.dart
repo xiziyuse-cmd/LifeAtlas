@@ -3,6 +3,7 @@ import 'package:lifeatlas/features/kitchen/data/kitchen_repository.dart';
 import 'package:lifeatlas/features/kitchen/domain/kitchen_models.dart';
 import 'package:lifeatlas/features/kitchen/domain/meal.dart';
 import 'support/test_database.dart';
+import 'package:lifeatlas/features/kitchen/domain/shopping_list.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,30 @@ void main() {
         updatedAt: today,
         expireDate: DateTime(today.year, today.month, today.day + days),
       );
+  test(
+    'linked menu recalculates remaining portions on reopen, adjustment and undo',
+    () async {
+      final db = await openTestAppDatabase();
+      addTearDown(db.close);
+      final repo = KitchenRepository(database: db);
+      final todayMeal = Meal(date, 9, 2);
+      await repo.setMeal(todayMeal);
+      final tomorrow = kitchenDate(
+        DateTime(today.year, today.month, today.day + 1),
+      );
+      await repo.setMeal(Meal(tomorrow, 9, 1));
+      await repo.saveShoppingList(
+        ShoppingListState(menuStart: date, recipeIds: {9}, servings: {9: 3}),
+      );
+      expect((await repo.loadShoppingList()).portions(9), 3);
+      final receipt = await repo.finishMeal(todayMeal, recipe);
+      expect((await repo.loadShoppingList()).portions(9), 1);
+      await repo.setMeal(Meal(tomorrow, 9, 0));
+      expect((await repo.loadShoppingList()).recipeIds, isEmpty);
+      await repo.undoMeal(receipt);
+      expect((await repo.loadShoppingList()).portions(9), 2);
+    },
+  );
   test(
     'menu totals consume once in expiry order, edit from original, restore all lots',
     () async {

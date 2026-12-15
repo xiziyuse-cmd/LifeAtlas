@@ -5,16 +5,19 @@ import 'kitchen_models.dart';
 class ShoppingListState {
   const ShoppingListState({
     this.recipeIds = const {},
+    this.menuStart,
     this.prepared = const {},
     this.servings = const {},
   });
 
+  final String? menuStart;
   final Set<int> recipeIds;
   final Set<String> prepared;
   final Map<int, int> servings;
   int portions(int id) => servings[id] ?? 1;
 
   String encode() => jsonEncode({
+    if (menuStart != null) 'menuStart': menuStart,
     'recipeIds': recipeIds.toList(),
     'prepared': prepared.toList(),
     'servings': servings.map((id, count) => MapEntry('$id', count)),
@@ -23,6 +26,7 @@ class ShoppingListState {
   factory ShoppingListState.decode(String value) {
     final map = jsonDecode(value) as Map<String, dynamic>;
     return ShoppingListState(
+      menuStart: map['menuStart'] as String?,
       recipeIds: (map['recipeIds'] as List).cast<int>().toSet(),
       prepared: (map['prepared'] as List).cast<String>().toSet(),
       servings: {

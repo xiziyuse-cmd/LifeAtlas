@@ -293,6 +293,7 @@ class _MenuPageState extends State<MenuPage> {
                         repository: widget.repository,
                         recipeIds: portions.keys.toSet(),
                         menuServings: portions,
+                        menuStart: kitchenDate(first),
                       ),
                     ),
                   );
