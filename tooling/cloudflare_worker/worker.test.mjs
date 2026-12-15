@@ -9,6 +9,44 @@ const authEnvironment = {
   LIFEATLAS_AUTH_SIGNING_KEY: 'test-signing-key-with-at-least-32-characters',
 };
 
+test('skincare keeps upstream gateway diagnostics without recording the body', async (t) => {
+  const env = { ...authEnvironment, ARK_API_KEY: 'test-ark-secret' };
+  const { accessToken } = await __test.issueTokenPair({
+    username: env.LIFEATLAS_LOGIN_USERNAME,
+    password: env.LIFEATLAS_LOGIN_PASSWORD,
+    signingKey: env.LIFEATLAS_AUTH_SIGNING_KEY,
+  });
+  t.mock.method(console, 'info', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  let correlationId;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    correlationId = new Headers(init.headers).get('x-client-request-id');
+    return new Response('<html>private upstream body</html>', {
+      status: 520,
+      headers: { 'Content-Type': 'text/html', 'CF-Ray': '0123456789abcdef-SIN' },
+    });
+  });
+  const response = await worker.fetch(new Request('https://example.test/v1/skincare/plan', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      profile: { goals: ['保湿补水'] },
+      products: [{ id: 'cream', name: '测试面霜', category: '面霜' }],
+    }),
+  }), env);
+  assert.equal(response.status, 502);
+  assert.equal(errors.mock.callCount(), 1);
+  const [message] = errors.mock.calls[0].arguments;
+  const event = JSON.parse(message);
+  assert.match(correlationId, /^[0-9a-f-]{36}$/);
+  assert.equal(event.clientRequestId, correlationId);
+  assert.equal(event.phase, 'parse_response');
+  assert.equal(event.upstreamStatus, 520);
+  assert.equal(event.upstreamFormat, 'html');
+  assert.equal(event.upstreamRayId, '0123456789abcdef-SIN');
+  assert.doesNotMatch(message, /private upstream body|test-ark-secret/);
+});
+
 test('health check reports configured model names without secrets', async () => {
   const response = await worker.fetch(
     new Request('https://example.test/health'),
