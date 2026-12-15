@@ -41,8 +41,9 @@ class SkincarePageState extends State<SkincarePage>
       await widget.repository.completePeriod(date, period);
       await reload();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() => error = e is StateError ? e.message : '保存护理记录失败');
+      }
     } finally {
       if (mounted) setState(() => completing = false);
     }
