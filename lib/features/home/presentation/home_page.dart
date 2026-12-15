@@ -22,6 +22,9 @@ class HomePage extends StatefulWidget {
     this.onSearch,
     this.onReturnToHome,
     this.dataRevision = 0,
+    this.kitchen = false,
+    this.skincare = false,
+    this.outfits = true,
   });
 
   final HomeRepository? homeRepository;
@@ -29,6 +32,7 @@ class HomePage extends StatefulWidget {
   final VoidCallback? onSearch;
   final VoidCallback? onReturnToHome;
   final int dataRevision;
+  final bool kitchen, skincare, outfits;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -46,6 +50,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _isWeatherLoading = true;
   bool _weatherBusy = false;
   int _weatherRevision = 0;
+  int _monthRevision = 0;
   Timer? _weatherTimer;
 
   @override
@@ -76,6 +81,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _loadMonth();
       _loadWeather();
     }
   }
@@ -83,7 +89,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant HomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.dataRevision != widget.dataRevision) {
+    final toggled =
+        oldWidget.kitchen != widget.kitchen ||
+        oldWidget.skincare != widget.skincare ||
+        oldWidget.outfits != widget.outfits;
+    if (toggled) {
+      _days = const {};
+      _recommendations = const [];
+    }
+    if (oldWidget.dataRevision != widget.dataRevision || toggled) {
       _loadMonth();
       _loadRecommendations();
     }
@@ -94,14 +108,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (repository == null) {
       return;
     }
+    final revision = ++_monthRevision;
     try {
-      final days = await repository.loadMonth(_focusedMonth);
-      if (!mounted) {
+      final days = await repository.loadMonth(
+        _focusedMonth,
+        kitchen: widget.kitchen,
+        skincare: widget.skincare,
+        outfits: widget.outfits,
+      );
+      if (!mounted || revision != _monthRevision) {
         return;
       }
       setState(() => _days = days);
     } on Object {
-      if (!mounted) {
+      if (!mounted || revision != _monthRevision) {
         return;
       }
       ScaffoldMessenger.of(
@@ -145,7 +165,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _loadRecommendations() async {
     final repository = widget.wardrobeRepository;
-    if (repository == null ||
+    if (!widget.outfits ||
+        repository == null ||
         _weather == null ||
         _weather!.date != DateKeyCodec.encode(DateTime.now())) {
       return;
@@ -249,9 +270,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 : HomeWeatherCard(
                     weather: _weather!,
                     isLoading: _isWeatherLoading,
-                    recommendationNames: _recommendations
-                        .map((r) => r.item.name)
-                        .toList(),
+                    recommendationNames: widget.outfits
+                        ? _recommendations.map((r) => r.item.name).toList()
+                        : const [],
                   ),
           ),
           const SizedBox(height: 8),
@@ -267,8 +288,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 setState(() => _selectedDate = date);
                 final selectedData =
                     _days[_dateOnly(date)] ?? HomeDayData.empty(date);
-                if (selectedData.outfitItems.isNotEmpty) {
-                  _showDailyOutfit(selectedData);
+                if (selectedData.hasDetails) {
+                  _showDay(selectedData);
                 }
               },
             ),
@@ -280,7 +301,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _showDailyOutfit(HomeDayData data) async {
+  Future<void> _showDay(HomeDayData data) async {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -288,17 +309,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListView(
+              shrinkWrap: true,
               children: [
                 Text(
-                  '${data.date.month}月${data.date.day}日穿搭',
+                  '${data.date.month}月${data.date.day}日',
                   style: Theme.of(
                     context,
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 12),
+                for (final line in [...data.highlights, ...data.textEntries])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(line),
+                  ),
                 for (final item in data.outfitItems)
                   ListTile(
                     key: ValueKey('home-selected-outfit-${item.id}'),

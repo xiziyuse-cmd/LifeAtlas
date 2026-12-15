@@ -401,6 +401,8 @@ class _InlineNotice extends StatelessWidget {
 Color _markerColor(HomeDayMarker marker, ColorScheme colorScheme) {
   return switch (marker) {
     HomeDayMarker.weather => Colors.blue.shade500,
+    HomeDayMarker.kitchen => Colors.teal,
+    HomeDayMarker.skincare => Colors.pink.shade300,
     HomeDayMarker.outfit => colorScheme.tertiary,
     HomeDayMarker.text => colorScheme.primary,
     HomeDayMarker.image => Colors.pink.shade400,

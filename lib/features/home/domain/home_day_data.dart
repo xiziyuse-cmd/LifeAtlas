@@ -1,4 +1,4 @@
-enum HomeDayMarker { weather, outfit, text, image }
+enum HomeDayMarker { weather, outfit, text, image, kitchen, skincare }
 
 class HomeOutfitItem {
   const HomeOutfitItem({
@@ -24,6 +24,9 @@ class HomeDayData {
     this.outfitItems = const [],
     this.textEntries = const [],
     this.imagePaths = const [],
+    this.meals = const [],
+    this.care = const [],
+    this.plannedMeals = const [],
   });
 
   factory HomeDayData.empty(DateTime date) {
@@ -40,9 +43,23 @@ class HomeDayData {
   final List<HomeOutfitItem> outfitItems;
   final List<String> textEntries;
   final List<String> imagePaths;
+  final List<String> meals, care, plannedMeals;
+  bool get hasDetails =>
+      outfitItems.isNotEmpty ||
+      meals.isNotEmpty ||
+      care.isNotEmpty ||
+      plannedMeals.isNotEmpty ||
+      textEntries.isNotEmpty;
+  List<String> get highlights => [
+    if (plannedMeals.isNotEmpty) '菜单 · ${plannedMeals.join('、')}',
+    if (meals.isNotEmpty) '做过 · ${meals.join('、')}',
+    ...care,
+  ];
 
   Set<HomeDayMarker> get markers {
     return {
+      if (meals.isNotEmpty) HomeDayMarker.kitchen,
+      if (care.isNotEmpty) HomeDayMarker.skincare,
       if (hasWeatherRecord) HomeDayMarker.weather,
       if (hasOutfitRecord) HomeDayMarker.outfit,
       if (textEntries.isNotEmpty) HomeDayMarker.text,
@@ -62,6 +79,9 @@ class HomeDayData {
     List<HomeOutfitItem>? outfitItems,
     List<String>? textEntries,
     List<String>? imagePaths,
+    List<String>? meals,
+    List<String>? care,
+    List<String>? plannedMeals,
   }) {
     return HomeDayData(
       date: date,
@@ -74,6 +94,9 @@ class HomeDayData {
       outfitItems: outfitItems ?? this.outfitItems,
       textEntries: textEntries ?? this.textEntries,
       imagePaths: imagePaths ?? this.imagePaths,
+      meals: meals ?? this.meals,
+      care: care ?? this.care,
+      plannedMeals: plannedMeals ?? this.plannedMeals,
     );
   }
 }
