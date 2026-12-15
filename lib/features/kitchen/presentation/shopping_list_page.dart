@@ -18,15 +18,19 @@ class ShoppingListPage extends StatefulWidget {
 
 class _ShoppingListPageState extends State<ShoppingListPage> {
   List<Recipe> _recipes = [];
+  List<InventoryItem> _inventory = [];
   ShoppingListState _selection = const ShoppingListState();
   bool _loading = true;
   bool _saving = false;
   String? _error;
 
-  List<ShoppingListItem> _items(Set<int> ids, [Map<int, int>? servings]) =>
-      buildShoppingList(
-        _recipes.where((recipe) => ids.contains(recipe.id)),
-        servings: servings ?? _selection.servings,
+  List<ShoppingNeed> _items(Set<int> ids, [Map<int, int>? servings]) =>
+      compareShoppingList(
+        buildShoppingList(
+          _recipes.where((recipe) => ids.contains(recipe.id)),
+          servings: servings ?? _selection.servings,
+        ),
+        _inventory,
       );
 
   @override
@@ -43,8 +47,10 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     try {
       final recipes = await widget.repository.listRecipes();
       final saved = await widget.repository.loadShoppingList();
+      final inventory = await widget.repository.listInventory();
       if (!mounted) return;
       _recipes = recipes;
+      _inventory = inventory;
       final ids = (widget.recipeIds ?? saved.recipeIds).intersection(
         recipes.map((r) => r.id).whereType<int>().toSet(),
       );
@@ -122,8 +128,13 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
   @override
   Widget build(BuildContext context) {
     final items = _items(_selection.recipeIds);
-    final foods = items.where((item) => !item.seasoning).toList();
-    final spices = items.where((item) => item.seasoning).toList();
+    final foods = items
+        .where((item) => !item.seasoning && !item.enough)
+        .toList();
+    final spices = items
+        .where((item) => item.seasoning && !item.enough)
+        .toList();
+    final enough = items.where((item) => item.enough).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('购物清单'),
@@ -137,7 +148,11 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
               context,
               MaterialPageRoute(
                 builder: (_) => KitchenExportPage(
-                  document: KitchenExport.shopping(_recipes, _selection),
+                  document: KitchenExport.shopping(
+                    _recipes,
+                    _selection,
+                    inventory: _inventory,
+                  ),
                   asImage: value == 'image',
                   allowText: true,
                 ),
@@ -212,28 +227,40 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
                   const Center(child: Text('所选菜谱暂无食材或调料'))
                 else ...[
                   Text(
-                    '已准备 ${items.where((item) => _selection.prepared.contains(item.key)).length}/${items.length}',
+                    '已准备 ${items.where((item) => item.enough || _selection.prepared.contains(item.key)).length}/${items.length}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Column(
-                        children: [
-                          for (final item in foods) _row(item),
-                          if (foods.isNotEmpty && spices.isNotEmpty)
-                            const Divider(
-                              height: 24,
-                              thickness: 0.7,
-                              indent: 16,
-                              endIndent: 16,
-                            ),
-                          for (final item in spices) _row(item),
-                        ],
+                  if (foods.isNotEmpty || spices.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(
+                          children: [
+                            for (final item in foods) _row(item),
+                            if (foods.isNotEmpty && spices.isNotEmpty)
+                              const Divider(
+                                height: 24,
+                                thickness: 0.7,
+                                indent: 16,
+                                endIndent: 16,
+                              ),
+                            for (final item in spices) _row(item),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  if (enough.isNotEmpty)
+                    ExpansionTile(
+                      title: Text('库存足够 · ${enough.length} 项'),
+                      children: [
+                        for (final item in enough)
+                          ListTile(
+                            title: Text(item.name),
+                            subtitle: Text(item.description),
+                          ),
+                      ],
+                    ),
                 ],
                 if (_saving) const LinearProgressIndicator(),
               ],
@@ -241,7 +268,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     );
   }
 
-  Widget _row(ShoppingListItem item) {
+  Widget _row(ShoppingNeed item) {
     final checked = _selection.prepared.contains(item.key);
     final color = checked
         ? Colors.grey.shade400
@@ -259,7 +286,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     }
 
     return Semantics(
-      label: '${item.name} ${item.quantity}',
+      label: '${item.name} ${item.description} ${item.result}',
       checked: checked,
       child: InkWell(
         onTap: _saving ? null : toggle,
@@ -274,15 +301,34 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
               ),
               Expanded(
                 flex: 3,
-                child: Text(item.name, style: TextStyle(color: color)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.name, style: TextStyle(color: color)),
+                    Text(
+                      item.description,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,
-                child: Text(
-                  item.quantity,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(color: color),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (item.shortage != null)
+                      Text(
+                        '还需买',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    Text(
+                      item.purchaseText,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(color: color),
+                    ),
+                  ],
                 ),
               ),
             ],
