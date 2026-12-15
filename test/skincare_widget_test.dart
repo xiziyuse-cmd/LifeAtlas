@@ -209,6 +209,56 @@ void main() {
   });
 
   testWidgets(
+    'read steps freely, opt in to a single period and log a change independently',
+    (tester) async {
+      final repo = MemorySkinRepository();
+      final profile = SkinProfile(goals: ['保湿补水']);
+      await repo.saveSetting('profile', profile.toJson());
+      await repo.saveProduct(
+        SkinProduct(
+          id: 'cream',
+          name: '测试面霜',
+          category: '面霜',
+          evidence: 'verified',
+          versionConfirmed: true,
+          instructions: '按需保湿',
+        ),
+      );
+      await repo.activate(SkincareRules.basic(await repo.products(), profile));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SkincarePage(
+              repository: repo,
+              ai: SkincareAiService(),
+              reminders: NoNotifications(repo),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('按包装说明'), findsWidgets);
+      expect(await repo.history(), isEmpty);
+      final quick = find.byKey(const ValueKey('complete-pm'));
+      await tester.ensureVisible(quick);
+      await tester.pumpAndSettle();
+      await tester.tap(quick);
+      await tester.pumpAndSettle();
+      expect((await repo.history()).single.period, 'pm');
+      expect((await repo.history()).single.status, '已完成');
+      await tester.ensureVisible(find.text('记录肤况变化'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('记录肤况变化'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('干燥'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(await repo.setting('change/${skinDate(DateTime.now())}'), ['干燥']);
+      expect(await repo.history(), hasLength(1));
+    },
+  );
+  testWidgets(
     'rule plan preview activates then execution persists a completed session',
     (tester) async {
       final repo = MemorySkinRepository();

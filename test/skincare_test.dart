@@ -204,6 +204,42 @@ void main() {
     },
   );
   test(
+    'one-tap completes pending steps only and never creates another day',
+    () async {
+      final db = await openTestAppDatabase();
+      addTearDown(db.close);
+      final repo = SkincareRepository(database: db);
+      final profile = SkinProfile(goals: ['保湿补水']);
+      await repo.saveSetting('profile', profile.toJson());
+      await repo.saveProduct(cream());
+      await repo.saveProduct(
+        cream(id: 'wash').copy({'name': '洁面', 'category': '洁面'}),
+      );
+      await repo.activate(SkincareRules.basic(await repo.products(), profile));
+      final now = DateTime.now();
+      final started = await repo.start(now, 'pm');
+      await repo.progress(
+        SkinExecution(
+          date: started.date,
+          period: 'pm',
+          planId: started.planId,
+          steps: started.steps,
+          states: ['skipped', 'pending'],
+        ),
+      );
+      await repo.completePeriod(now, 'pm');
+      await repo.completePeriod(now, 'pm');
+      expect((await repo.history()).single.states, ['skipped', 'done']);
+      expect(await repo.execution(skinDate(now), 'am'), isNull);
+      await expectLater(
+        repo.completePeriod(now.add(const Duration(days: 1)), 'am'),
+        throwsStateError,
+      );
+      await repo.deleteProduct('cream');
+      await expectLater(repo.completePeriod(now, 'am'), throwsStateError);
+    },
+  );
+  test(
     'v11 migration adds skincare and preserves old tables and settings',
     () async {
       sqfliteFfiInit();
