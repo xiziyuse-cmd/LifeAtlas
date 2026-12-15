@@ -161,7 +161,7 @@ class ShoppingNeed {
 
 double _clean(double n) => double.parse(n.toStringAsPrecision(12));
 
-(String, double) _measure(String raw) {
+(String, double) kitchenMeasure(String raw) {
   final unit = raw.trim();
   return switch (unit.toLowerCase()) {
     '千克' || '公斤' || 'kg' => ('g', 1000),
@@ -185,7 +185,7 @@ List<ShoppingNeed> compareShoppingList(
         (batch.remainingDays(today) ?? 0) < 0) {
       continue;
     }
-    final (unit, scale) = _measure(batch.unit);
+    final (unit, scale) = kitchenMeasure(batch.unit);
     final stock = pool.putIfAbsent(batch.name.trim().toLowerCase(), () => {});
     stock[unit] = _clean((stock[unit] ?? 0) + batch.amount * scale);
   }
@@ -193,7 +193,7 @@ List<ShoppingNeed> compareShoppingList(
   // Allocate matching units once, then report only unallocated other units.
   final allocations = <double>[];
   for (final item in items) {
-    final (unit, scale) = _measure(item.unit);
+    final (unit, scale) = kitchenMeasure(item.unit);
     final stock = pool[item.name.trim().toLowerCase()];
     final amount = stock?[unit] ?? 0.0;
     allocations.add(_clean(amount / scale));
@@ -204,7 +204,7 @@ List<ShoppingNeed> compareShoppingList(
   }
   return List.generate(items.length, (index) {
     final item = items[index];
-    final (unit, _) = _measure(item.unit);
+    final (unit, _) = kitchenMeasure(item.unit);
     final stocks = pool[item.name.trim().toLowerCase()];
     final other = [
       if (stocks != null)

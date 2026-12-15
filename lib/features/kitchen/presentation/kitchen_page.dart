@@ -9,6 +9,7 @@ import 'kitchen_widgets.dart';
 import 'recipe_detail_page.dart';
 import 'recipe_form_page.dart';
 import 'shopping_list_page.dart';
+import 'menu_page.dart';
 
 class KitchenPage extends StatefulWidget {
   const KitchenPage({
@@ -297,7 +298,13 @@ class _KitchenPageState extends State<KitchenPage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              IconButton(
+                tooltip: '每周菜单',
+                icon: const Icon(Icons.date_range_outlined),
+                onPressed: () => _open(
+                  MenuPage(repository: widget.repository, recipes: _recipes),
+                ),
+              ),
               IconButton.filled(
                 onPressed: () =>
                     _open(RecipeFormPage(repository: widget.repository)),
@@ -476,6 +483,32 @@ class _KitchenPageState extends State<KitchenPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _useUp(InventoryItem item) async {
+    try {
+      final stamp = await widget.repository.useUp(item);
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${item.name}已用完'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              try {
+                await widget.repository.undoUseUp(item, stamp);
+                if (mounted) await _load();
+              } catch (e) {
+                if (mounted) kitchenError(context, e);
+              }
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) kitchenError(context, e);
+    }
+  }
+
   Widget _inventoryView() => RefreshIndicator(
     onRefresh: _load,
     child: ListView(
@@ -504,12 +537,31 @@ class _KitchenPageState extends State<KitchenPage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 16),
         Text('全部库存', style: Theme.of(context).textTheme.titleLarge),
-        if (_inventory.isEmpty)
+        if (!_inventory.any((i) => i.amount > 0))
           const Padding(
             padding: EdgeInsets.all(24),
             child: Text('暂无库存，添加家中已有的食材和调料'),
           ),
-        for (final item in _inventory)
+        if (_inventory.any((i) => i.amount == 0))
+          ExpansionTile(
+            title: const Text('已用完'),
+            children: [
+              for (final i in _inventory.where((i) => i.amount == 0))
+                ListTile(
+                  title: Text(i.name),
+                  onTap: () => _editInventory(i),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      if (!await confirmKitchenDelete(context, i.name)) return;
+                      await widget.repository.deleteInventory(i.id!);
+                      if (mounted) await _load();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        for (final item in _inventory.where((i) => i.amount > 0))
           Card(
             child: ListTile(
               title: Text(
@@ -521,14 +573,25 @@ class _KitchenPageState extends State<KitchenPage> with WidgetsBindingObserver {
                     : '预计过期：${kitchenDate(item.expireDate!)} · ${_remainingText(item)}',
               ),
               onTap: () => _editInventory(item),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline),
-                tooltip: '删除库存',
-                onPressed: () async {
-                  if (!await confirmKitchenDelete(context, item.name)) return;
-                  await widget.repository.deleteInventory(item.id!);
-                  await _load();
-                },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton(
+                    onPressed: () => _useUp(item),
+                    child: const Text('用完'),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    tooltip: '删除库存',
+                    onPressed: () async {
+                      if (!await confirmKitchenDelete(context, item.name)) {
+                        return;
+                      }
+                      await widget.repository.deleteInventory(item.id!);
+                      await _load();
+                    },
+                  ),
+                ],
               ),
             ),
           ),

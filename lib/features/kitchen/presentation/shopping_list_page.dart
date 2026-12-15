@@ -8,9 +8,15 @@ import '../domain/kitchen_export.dart';
 import 'kitchen_export_page.dart';
 
 class ShoppingListPage extends StatefulWidget {
-  const ShoppingListPage({super.key, required this.repository, this.recipeIds});
+  const ShoppingListPage({
+    super.key,
+    required this.repository,
+    this.recipeIds,
+    this.menuServings,
+  });
   final KitchenRepository repository;
   final Set<int>? recipeIds;
+  final Map<int, int>? menuServings;
 
   @override
   State<ShoppingListPage> createState() => _ShoppingListPageState();
@@ -54,7 +60,10 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
       final ids = (widget.recipeIds ?? saved.recipeIds).intersection(
         recipes.map((r) => r.id).whereType<int>().toSet(),
       );
-      final servings = {for (final id in ids) id: saved.portions(id)};
+      final servings = {
+        for (final id in ids)
+          id: widget.menuServings?[id] ?? saved.portions(id),
+      };
       final validKeys = _items(ids, servings).map((item) => item.key).toSet();
       final selection = ShoppingListState(
         recipeIds: ids,
@@ -94,7 +103,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     final selected = await showDialog<Set<int>>(
       context: context,
       builder: (_) =>
-          _RecipePicker(recipes: _recipes, selected: _selection.recipeIds),
+          RecipePicker(recipes: _recipes, selected: _selection.recipeIds),
     );
     if (selected == null || !mounted) return;
     final keys = _items(selected).map((item) => item.key).toSet();
@@ -339,16 +348,20 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
   }
 }
 
-class _RecipePicker extends StatefulWidget {
-  const _RecipePicker({required this.recipes, required this.selected});
+class RecipePicker extends StatefulWidget {
+  const RecipePicker({
+    super.key,
+    required this.recipes,
+    required this.selected,
+  });
   final List<Recipe> recipes;
   final Set<int> selected;
 
   @override
-  State<_RecipePicker> createState() => _RecipePickerState();
+  State<RecipePicker> createState() => RecipePickerState();
 }
 
-class _RecipePickerState extends State<_RecipePicker> {
+class RecipePickerState extends State<RecipePicker> {
   late final Set<int> _selected = {...widget.selected};
   String _query = '';
 

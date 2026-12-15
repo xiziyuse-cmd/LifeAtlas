@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../data/kitchen_repository.dart';
 import '../domain/kitchen_models.dart';
 import 'kitchen_widgets.dart';
+import '../domain/meal.dart';
+import 'usage_dialog.dart';
 import 'recipe_form_page.dart';
 import '../domain/kitchen_export.dart';
 import 'kitchen_export_page.dart';
@@ -11,8 +13,10 @@ class RecipeDetailPage extends StatefulWidget {
     super.key,
     required this.recipe,
     required this.repository,
+    this.meal,
   });
   final Recipe recipe;
+  final Meal? meal;
   final KitchenRepository repository;
   @override
   State<RecipeDetailPage> createState() => _RecipeDetailPageState();
@@ -21,6 +25,59 @@ class RecipeDetailPage extends StatefulWidget {
 class _RecipeDetailPageState extends State<RecipeDetailPage> {
   late Recipe _recipe = widget.recipe;
   bool _busy = false;
+
+  MealReceipt? _receipt;
+  Future<void> _cook() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final day = kitchenDate(DateTime.now());
+      final id = _recipe.id!;
+      final planned =
+          widget.meal ??
+          (await widget.repository.meals(
+            day,
+            day,
+          )).where((m) => m.recipeId == id).firstOrNull ??
+          Meal(day, id, 1);
+      final receipt = await widget.repository.finishMeal(planned, _recipe);
+      if (mounted) setState(() => _receipt = receipt);
+    } catch (e) {
+      if (mounted) kitchenError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _changeMeal(bool undo) async {
+    final receipt = _receipt!;
+    final actual = undo ? null : await editUsage(context, receipt);
+    if (!mounted || (!undo && actual == null)) return;
+    setState(() => _busy = true);
+    try {
+      if (undo) {
+        await widget.repository.undoMeal(receipt);
+        if (mounted) setState(() => _receipt = null);
+      } else {
+        final day = receipt.id.split('/').first;
+        final planned = (await widget.repository.meals(
+          day,
+          day,
+        )).firstWhere((m) => m.key == receipt.id);
+        final updated = await widget.repository.finishMeal(
+          planned,
+          _recipe,
+          actual: actual,
+          replace: receipt,
+        );
+        if (mounted) setState(() => _receipt = updated);
+      }
+    } catch (e) {
+      if (mounted) kitchenError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _edit() async {
     await Navigator.push(
@@ -159,6 +216,33 @@ class _RecipeDetailPageState extends State<RecipeDetailPage> {
           const SizedBox(height: 12),
           ..._stepGroups(context, recipe.steps),
           const SizedBox(height: 16),
+          if (recipe.id != null &&
+              (widget.meal == null ||
+                  widget.meal!.day == kitchenDate(DateTime.now())))
+            if (_receipt == null)
+              FilledButton.tonalIcon(
+                onPressed: _busy ? null : _cook,
+                icon: const Icon(Icons.done),
+                label: const Text('做完了'),
+              )
+            else ...[
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('已做'),
+                  TextButton(
+                    onPressed: _busy ? null : () => _changeMeal(false),
+                    child: const Text('改用量'),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : () => _changeMeal(true),
+                    child: const Text('撤销'),
+                  ),
+                ],
+              ),
+              if (_receipt!.unmatched.isNotEmpty)
+                Text('未足额扣减 · ${_receipt!.unmatched.join('、')}'),
+            ],
           if (recipe.sourceType == 'preset')
             FilledButton.icon(
               onPressed: _busy ? null : _edit,
