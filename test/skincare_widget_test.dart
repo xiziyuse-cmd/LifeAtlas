@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -53,6 +54,23 @@ class DisconnectedPlanClient implements HttpClient {
 }
 
 void main() {
+  test(
+    'plan failures distinguish gateway and validation without showing upstream data',
+    () {
+      String message(String raw) =>
+          SkincareAiService.planFailureMessage(utf8.encode(raw));
+      expect(message('{"code":"ARK_GATEWAY"}'), contains('上游'));
+      expect(message('{"code":"PLAN_INVALID"}'), contains('校验'));
+      for (final body in [
+        '<html>private</html>',
+        '{"message":"private"}',
+        '[]',
+        '',
+      ]) {
+        expect(message(body), '护肤计划服务响应异常（502）');
+      }
+    },
+  );
   testWidgets('disconnected AI plan can retry or preview basic rules', (
     tester,
   ) async {

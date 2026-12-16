@@ -36,11 +36,12 @@ test('skincare keeps upstream gateway diagnostics without recording the body', a
   }), env);
   assert.equal(response.status, 502);
   assert.equal(errors.mock.callCount(), 1);
+  assert.equal((await response.json()).code, 'ARK_GATEWAY');
   const [message] = errors.mock.calls[0].arguments;
   const event = JSON.parse(message);
   assert.match(correlationId, /^[0-9a-f-]{36}$/);
   assert.equal(event.clientRequestId, correlationId);
-  assert.equal(event.phase, 'parse_response');
+  assert.equal(event.phase, 'upstream_http');
   assert.equal(event.upstreamStatus, 520);
   assert.equal(event.upstreamFormat, 'html');
   assert.equal(event.upstreamRayId, '0123456789abcdef-SIN');
@@ -213,4 +214,42 @@ test('pants range boundaries survive normalization, including partial ranges and
   }});
   assert.deepEqual(result.parameters, {hip_circumference_min: 96, hip_circumference_max: 104, thigh_circumference_min: 50});
   assert.equal(result.measurements.hipCircumference, 100);
+});
+
+test('one Ark call per plan, direct Turbo only, retain packaging and reject invented products', async t => {
+  const env = {...authEnvironment, ARK_API_KEY: 'test'};
+  const {accessToken} = await __test.issueTokenPair({
+    username: env.LIFEATLAS_LOGIN_USERNAME, password: env.LIFEATLAS_LOGIN_PASSWORD,
+    signingKey: env.LIFEATLAS_AUTH_SIGNING_KEY,
+  });
+  const invoke = (path, body, model) => worker.fetch(new Request('https://example.test/v1/skincare/' + path, {
+    method: 'POST', headers: {Authorization: 'Bearer ' + accessToken}, body: JSON.stringify(body),
+  }), {...env, ARK_SKINCARE_MODEL: model});
+  const input = {profile:{goals:['保湿']}, products:[{id:'cream',name:'面霜',category:'面霜',
+    ingredients:['甘油'],instructions:'按需涂于面部',evidence:'packaging',versionConfirmed:true,status:'使用中'}]};
+  const calls = [];
+  let productId = 'cream';
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const request = JSON.parse(options.body);
+    calls.push(request);
+    const answer = Array.isArray(request.messages[1].content) ? {product:{name:'面霜'}} :
+      {plan:{name:'日常',strategy:'保湿',morning:[{productId,amount:'适量',area:'面部',days:[1]}],evening:[]}};
+    return Response.json({model:request.model, choices:[{message:{content:JSON.stringify(answer)}}]});
+  });
+  const first = await invoke('plan', input);
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).plan.morning[0].productId, 'cream');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].thinking, {type:'disabled'});
+  assert.deepEqual(calls[0].response_format, {type:'json_object'});
+  assert.equal((await invoke('plan', input, 'another-model')).status, 200);
+  assert.equal((await invoke('identify', {image:'data:image/jpeg;base64,AA=='})).status, 200);
+  assert.equal(calls[1].thinking, undefined);
+  assert.equal(calls[2].thinking, undefined);
+  productId = 'invented';
+  const invalid = await invoke('plan', input);
+  assert.equal(invalid.status, 502);
+  assert.equal((await invalid.json()).code, 'PLAN_INVALID');
+  assert.equal(calls.length, 4);
 });

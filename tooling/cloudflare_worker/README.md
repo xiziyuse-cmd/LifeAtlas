@@ -77,3 +77,7 @@ flutter build apk --release --dart-define=LIFEATLAS_AI_PROXY_URL=https://<你的
 ### 方舟上游故障诊断
 
 当护肤计划返回 502 时，在 Worker 日志查对应的 `ark_request_failed`。日志包含故障阶段、方舟方向的 HTTP 状态、响应类型及可用的请求标识。用 `clientRequestId` 关联本次方舟调用。日志不会记录模型响应正文、输入或密钥。
+
+### 护肤计划耗时（3.0.1）
+
+仅对计划接口的 doubao-seed-2-1-turbo-260628 发送 thinking.type=disabled。2026-12-16 在 Cloudflare 预览中对同一份虚构的三款产品进行两次真实调用，默认 68396 ms（推理 3465 tokens），关闭后 9102 ms（推理 0 tokens），均 HTTP 200，早三步晚两步通过校验。此对照使用同一版 v2 提示词，不能推断历史 520 的具体原因或保证固定耗时。生产入口不含测试路径。
