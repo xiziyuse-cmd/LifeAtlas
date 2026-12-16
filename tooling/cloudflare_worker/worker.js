@@ -82,6 +82,7 @@ export default {
     } catch (error) {
       const status = Number.isInteger(error?.status) ? error.status : 500;
       return jsonResponse(status >= 400 && status < 600 ? status : 500, {
+        ...(error?.publicCode ? {code: error.publicCode} : {}),
         message: typeof error?.publicMessage === 'string'
           ? error.publicMessage
           : 'AI 代理服务暂时不可用',
@@ -101,6 +102,7 @@ async function handleRequest(request, env) {
       status: 'ok',
       models: { image: imageModel, text: textModel },
       featureManagement: 1,
+      skincarePlanVersion: 'v2.1',
       features: featureConfig,
     });
   }
@@ -194,6 +196,8 @@ async function handleRequest(request, env) {
       serviceName: isSkinImage ? '护肤包装识别' : '护肤计划',
       requestBody: {
         model: featureConfig.skincare.model,
+        ...(isSkinPlan && featureConfig.skincare.model === 'doubao-seed-2-1-turbo-260628'
+          ? {thinking: {type: 'disabled'}} : {}),
         messages: [
           {role: 'system', content: isSkinImage ? SKIN_IDENTIFY_PROMPT : SKIN_PLAN_PROMPT},
           {role: 'user', content},
@@ -203,9 +207,16 @@ async function handleRequest(request, env) {
         response_format: {type: 'json_object'},
       },
     });
-    const data = extractModelJson(result);
+    let normalized;
+    try {
+      const data = extractModelJson(result);
+      normalized = isSkinImage ? skinIdentified(data) : skinPlanned(data, input);
+    } catch (error) {
+      if (isSkinPlan && error?.status === 502) error.publicCode = 'PLAN_INVALID';
+      throw error;
+    }
     return jsonResponse(200, {
-      ...(isSkinImage ? skinIdentified(data) : skinPlanned(data, input)),
+      ...normalized,
       promptVersion: 'skincare-v2',
       model: result.model,
       usage: result.usage || null,
@@ -329,6 +340,23 @@ async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
       clientRequestId,
       elapsedMs: Date.now() - startedAt,
     }));
+    if (!response.ok) {
+      phase = 'upstream_http';
+      // A gateway can return HTML or an empty response. Classify HTTP first.
+      if (response.body) await response.body.cancel().catch(() => {});
+      if (response.status >= 500) {
+        const failure = publicError(502, '模型上游服务响应异常');
+        failure.publicCode = 'ARK_GATEWAY';
+        throw failure;
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw publicError(502, '火山方舟 API Key 无效或没有模型权限');
+      }
+      if (response.status === 429) {
+        throw publicError(429, '模型请求过于频繁或额度不足，请稍后重试');
+      }
+      throw publicError(502, `火山方舟${serviceName}调用失败`);
+    }
     phase = 'read_body';
     const responseText = await response.text();
     phase = 'parse_response';
@@ -337,16 +365,6 @@ async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
       decoded = JSON.parse(responseText);
     } catch {
       throw publicError(502, '火山方舟返回了无法解析的响应');
-    }
-    if (!response.ok) {
-      phase = 'upstream_http';
-      if (response.status === 401 || response.status === 403) {
-        throw publicError(502, '火山方舟 API Key 无效或没有模型权限');
-      }
-      if (response.status === 429) {
-        throw publicError(429, '模型请求过于频繁或额度不足，请稍后重试');
-      }
-      throw publicError(502, `火山方舟${serviceName}调用失败`);
     }
     return decoded;
   } catch (error) {

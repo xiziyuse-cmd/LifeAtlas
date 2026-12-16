@@ -57,8 +57,11 @@ class SkincareAiService {
         if (response.statusCode == 503) {
           throw StateError('护肤 AI 服务暂不可用，请检查管理页的功能配置');
         }
+        if (action == 'plan' && response.statusCode == 502) {
+          throw StateError(planFailureMessage(bytes));
+        }
         if (response.statusCode == 504) {
-          throw StateError('护肤 AI 响应超时，请重试');
+          throw StateError('护肤 AI 响应超时');
         }
         if (response.statusCode != 200) {
           throw StateError('护肤 AI 请求失败（${response.statusCode}）');
@@ -75,6 +78,22 @@ class SkincareAiService {
       throw StateError('无法建立护肤 AI 的安全连接，请检查网络后重试');
     } on FormatException {
       throw StateError('AI 返回格式不完整，请重试');
+    }
+  }
+
+  // Only display known messages. Gateway bodies may contain HTML or identifiers.
+  static String planFailureMessage(List<int> bytes) {
+    const generic = '护肤计划服务响应异常（502）';
+    try {
+      final payload = jsonDecode(utf8.decode(bytes));
+      if (payload is! Map) return generic;
+      return switch (payload['code']) {
+        'ARK_GATEWAY' => 'AI 上游服务响应异常，未能生成护肤计划',
+        'PLAN_INVALID' => 'AI 返回的计划未通过完整性或产品校验，未保存',
+        _ => generic,
+      };
+    } on FormatException {
+      return generic;
     }
   }
 
