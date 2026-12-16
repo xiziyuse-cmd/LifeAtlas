@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../core/database/app_database.dart';
 import '../domain/kitchen_models.dart';
 import '../domain/shopping_list.dart';
+import '../domain/meal.dart';
 import 'community_images.dart';
 
 class KitchenRepository {
@@ -20,9 +21,33 @@ class KitchenRepository {
       where: 'setting_key = ?',
       whereArgs: ['kitchen_shopping_list'],
     );
-    return rows.isEmpty
-        ? const ShoppingListState()
-        : ShoppingListState.decode(rows.single['setting_value'] as String);
+    if (rows.isEmpty) return const ShoppingListState();
+    final saved = ShoppingListState.decode(
+      rows.single['setting_value'] as String,
+    );
+    final start = DateTime.tryParse(saved.menuStart ?? '');
+    if (start == null) return saved;
+    final end = DateTime(start.year, start.month, start.day + 6);
+    final remaining = await db.rawQuery(
+      '''
+      SELECT p.recipe_id, SUM(p.portions) AS portions
+      FROM meal_plan p LEFT JOIN meal_log l ON l.day=p.day AND l.recipe_id=p.recipe_id
+      WHERE p.day BETWEEN ? AND ? AND p.day>=? AND l.entry_id IS NULL
+      GROUP BY p.recipe_id
+    ''',
+      [kitchenDate(start), kitchenDate(end), kitchenDate(DateTime.now())],
+    );
+    final servings = {
+      for (final row in remaining)
+        row['recipe_id'] as int: row['portions'] as int,
+    };
+    if (servings.values.any((n) => n > 99)) throw StateError('单道菜合计不能超过 99 份');
+    return ShoppingListState(
+      recipeIds: servings.keys.toSet(),
+      servings: servings,
+      prepared: saved.prepared,
+      menuStart: saved.menuStart,
+    );
   }
 
   Future<void> saveShoppingList(ShoppingListState state) async {
@@ -283,6 +308,170 @@ class KitchenRepository {
         );
       }
     });
+  }
+
+  Future<List<Meal>> meals(String first, String last) async =>
+      (await (await _database.database).query(
+        'meal_plan',
+        where: 'day BETWEEN ? AND ?',
+        whereArgs: [first, last],
+        orderBy: 'day,recipe_id',
+      )).map(Meal.fromMap).toList();
+
+  Future<void> setMeal(Meal meal) async {
+    final db = await _database.database;
+    await db.transaction((tx) async {
+      if (await _readReceipt(tx, meal.key) != null) {
+        throw StateError('这道菜已完成，请先撤销');
+      }
+      if (meal.portions == 0) {
+        await tx.delete(
+          'meal_plan',
+          where: 'day=? AND recipe_id=?',
+          whereArgs: [meal.day, meal.recipeId],
+        );
+      } else {
+        await tx.insert('meal_plan', {
+          'day': meal.day,
+          'recipe_id': meal.recipeId,
+          'portions': meal.portions,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  Future<Map<String, MealReceipt>> receipts(String first, String last) async {
+    final rows = await (await _database.database).query(
+      'meal_log',
+      where: 'day BETWEEN ? AND ?',
+      whereArgs: [first, last],
+    );
+    return {
+      for (final row in rows) row['entry_id'] as String: MealReceipt.read(row),
+    };
+  }
+
+  Future<MealReceipt?> _readReceipt(DatabaseExecutor tx, String id) async {
+    final rows = await tx.query(
+      'meal_log',
+      where: 'entry_id=?',
+      whereArgs: [id],
+    );
+    return rows.isEmpty ? null : MealReceipt.read(rows.single);
+  }
+
+  Future<void> _reverse(Transaction tx, MealReceipt receipt) async {
+    for (final change in receipt.changes) {
+      final changed = await tx.update(
+        'ingredient_inventory',
+        {'amount': change['before'], 'update_time': change['previousTime']},
+        where: 'id=? AND name=? AND unit=? AND amount=? AND update_time=?',
+        whereArgs: [
+          change['id'],
+          change['name'],
+          change['unit'],
+          change['after'],
+          change['time'],
+        ],
+      );
+      if (changed != 1) throw StateError('关联库存已变更，请先撤销后续操作或在库存页调整');
+    }
+    await tx.delete('meal_log', where: 'entry_id=?', whereArgs: [receipt.id]);
+  }
+
+  Future<void> undoMeal(MealReceipt receipt) async {
+    await (await _database.database).transaction((tx) async {
+      final saved = await _readReceipt(tx, receipt.id);
+      if (saved == null) return;
+      if (saved.encode() != receipt.encode()) throw StateError('记录已更新，请重新打开菜单');
+      await _reverse(tx, saved);
+    });
+  }
+
+  Future<MealReceipt> finishMeal(
+    Meal meal,
+    Recipe recipe, {
+    List<RecipeMaterial>? actual,
+    MealReceipt? replace,
+  }) async {
+    final now = DateTime.now();
+    if (meal.day != kitchenDate(now) ||
+        recipe.id != meal.recipeId ||
+        meal.portions < 1 ||
+        meal.portions > 99) {
+      throw StateError('请查看今天的菜单');
+    }
+    final db = await _database.database;
+    return db.transaction((tx) async {
+      final old = await _readReceipt(tx, meal.key);
+      if (replace != null) {
+        if (old == null || old.encode() != replace.encode()) {
+          throw StateError('制作记录已变更');
+        }
+        await _reverse(tx, old);
+      } else if (old != null) {
+        return old;
+      }
+      final rows = await tx.query(
+        'ingredient_inventory',
+        where: 'amount>0',
+        orderBy: 'expire_date IS NULL,expire_date,id',
+      );
+      final receipt = calculateMeal(
+        meal.key,
+        recipe.name,
+        actual ?? ingredientsFor(recipe, meal.portions),
+        rows.map(InventoryItem.fromMap).toList(),
+        now,
+      );
+      for (final c in receipt.changes) {
+        c['time'] = now.toIso8601String();
+        c['previousTime'] = rows.firstWhere(
+          (r) => r['id'] == c['id'],
+        )['update_time'];
+        await tx.update(
+          'ingredient_inventory',
+          {'amount': c['after'], 'update_time': c['time']},
+          where: 'id=?',
+          whereArgs: [c['id']],
+        );
+      }
+      await tx.insert('meal_plan', {
+        'day': meal.day,
+        'recipe_id': meal.recipeId,
+        'portions': meal.portions,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await tx.insert('meal_log', {
+        'day': meal.day,
+        'entry_id': meal.key,
+        'name': recipe.name,
+        'recipe_id': meal.recipeId,
+        'detail': receipt.encode(),
+      });
+      return receipt;
+    });
+  }
+
+  Future<String> useUp(InventoryItem item) async {
+    final stamp = DateTime.now().toIso8601String();
+    final changed = await (await _database.database).update(
+      'ingredient_inventory',
+      {'amount': 0.0, 'update_time': stamp},
+      where: 'id=? AND amount=? AND name=? AND unit=?',
+      whereArgs: [item.id, item.amount, item.name, item.unit],
+    );
+    if (changed != 1) throw StateError('库存已变化，请刷新');
+    return stamp;
+  }
+
+  Future<void> undoUseUp(InventoryItem item, String stamp) async {
+    final changed = await (await _database.database).update(
+      'ingredient_inventory',
+      {'amount': item.amount, 'update_time': item.updatedAt.toIso8601String()},
+      where: 'id=? AND amount=0 AND update_time=?',
+      whereArgs: [item.id, stamp],
+    );
+    if (changed != 1) throw StateError('库存已变化，已保留最新记录');
   }
 
   Future<List<InventoryItem>>

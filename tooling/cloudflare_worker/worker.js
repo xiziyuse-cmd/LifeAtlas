@@ -288,12 +288,16 @@ async function handleRequest(request, env) {
 
 async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
   const startedAt = Date.now();
+  const clientRequestId = crypto.randomUUID();
+  let phase = 'connect';
+  let upstream = {};
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90_000);
   console.info(JSON.stringify({
     event: 'ark_request_started',
     service: serviceName,
     model: requestBody.model,
+    clientRequestId,
   }));
   try {
     const response = await fetch(`${arkBaseUrl}/chat/completions`, {
@@ -302,18 +306,32 @@ async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
         Authorization: `Bearer ${arkApiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-Client-Request-Id': clientRequestId,
       },
       body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
+    const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    const requestId = response.headers.get('x-request-id');
+    const rayId = response.headers.get('cf-ray');
+    upstream = {
+      upstreamStatus: response.status,
+      upstreamFormat: contentType === 'application/json' || contentType?.endsWith('+json')
+        ? 'json' : contentType === 'text/html' ? 'html' : contentType ? 'other' : 'missing',
+      upstreamRequestId: /^[a-zA-Z0-9_-]{1,128}$/.test(requestId || '') ? requestId : undefined,
+      upstreamRayId: /^[a-fA-F0-9]{16}(?:-[A-Z]{3})?$/.test(rayId || '') ? rayId : undefined,
+    };
     console.info(JSON.stringify({
       event: 'ark_response_received',
       service: serviceName,
       model: requestBody.model,
       status: response.status,
+      clientRequestId,
       elapsedMs: Date.now() - startedAt,
     }));
+    phase = 'read_body';
     const responseText = await response.text();
+    phase = 'parse_response';
     let decoded;
     try {
       decoded = JSON.parse(responseText);
@@ -321,6 +339,7 @@ async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
       throw publicError(502, '火山方舟返回了无法解析的响应');
     }
     if (!response.ok) {
+      phase = 'upstream_http';
       if (response.status === 401 || response.status === 403) {
         throw publicError(502, '火山方舟 API Key 无效或没有模型权限');
       }
@@ -335,7 +354,9 @@ async function requestArk({ arkApiKey, arkBaseUrl, requestBody, serviceName }) {
       event: 'ark_request_failed',
       service: serviceName,
       model: requestBody.model,
-      phase: error?.name === 'AbortError' ? 'timeout' : 'request',
+      clientRequestId,
+      phase: error?.name === 'AbortError' ? 'timeout' : phase,
+      ...upstream,
       elapsedMs: Date.now() - startedAt,
     }));
     if (error?.name === 'AbortError') {

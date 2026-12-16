@@ -461,16 +461,17 @@ class SearchRepository {
     final selected = recipes
         .where((r) => state.recipeIds.contains(r.id))
         .toList();
-    final missing = buildShoppingList(
-      selected,
-      servings: state.servings,
-    ).where((i) => !state.prepared.contains(i.key)).toList();
+    final missing = compareShoppingList(
+      buildShoppingList(selected, servings: state.servings),
+      await kitchen.listInventory(),
+      now: clock(),
+    ).where((i) => !i.enough && !state.prepared.contains(i.key)).toList();
     return _current(
       d,
       selected.isEmpty
           ? '还没有选择菜谱。请打开购物清单，选择需要制作的菜谱。'
           : '所选菜谱：${selected.map((r) => '${r.name} × ${state.portions(r.id!)}份').join('、')}\n\n'
-                '${missing.isEmpty ? '清单中的用料均已勾选为已准备。' : '待准备：\n${missing.map((i) => '${i.name}  ${i.quantity}').join('\n')}'}\n\n依据清单的勾选状态，不自动扣减库存。',
+                '${missing.isEmpty ? '库存充足或已勾选准备完成。' : '待准备：\n${missing.map((i) => i.summary).join('\n')}'}\n\n已对比可用库存，未扣减实际数量。',
     );
   }
 

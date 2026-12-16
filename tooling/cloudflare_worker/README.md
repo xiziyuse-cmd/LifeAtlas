@@ -73,3 +73,7 @@ flutter build apk --release --dart-define=LIFEATLAS_AI_PROXY_URL=https://<你的
 ### 包装资料补拍（2.5.6）
 
 `/v1/skincare/identify` 的 `side` 可传 `front` 或 `label`。响应 `skincare-v2` 保留缺少品名的部分识别结果，返回可读原文和完整成分表标记。新版 App 与 Worker 配套更新；Worker 同时保留原有图片及计划路由，代入计划前仍由客户端和代理双重校验。
+
+### 方舟上游故障诊断
+
+当护肤计划返回 502 时，在 Worker 日志查对应的 `ark_request_failed`。日志包含故障阶段、方舟方向的 HTTP 状态、响应类型及可用的请求标识。用 `clientRequestId` 关联本次方舟调用。日志不会记录模型响应正文、输入或密钥。

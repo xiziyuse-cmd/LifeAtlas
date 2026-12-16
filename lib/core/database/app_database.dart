@@ -8,7 +8,7 @@ import 'skincare_schema.dart';
 
 class AppDatabase {
   static const _databaseName = 'life_atlas.db';
-  static const databaseVersion = 14;
+  static const databaseVersion = 15;
 
   AppDatabase({DatabaseFactory? factory, this.databasePath})
     : _databaseFactory = factory;
@@ -175,6 +175,7 @@ class AppDatabase {
     await createSkincareSchema(database);
     await upgradeKitchenSchemaToV13(database);
     await upgradeOutfitWeatherToV14(database);
+    await upgradeKitchenSchemaToV15(database);
   }
 
   Future<void> _upgradeSchema(
@@ -217,6 +218,9 @@ class AppDatabase {
     }
     if (oldVersion < 14) {
       await upgradeOutfitWeatherToV14(database);
+    }
+    if (oldVersion < 15) {
+      await upgradeKitchenSchemaToV15(database);
     }
     if (oldVersion < 11) {
       await upgradeKitchenSchemaToV11(database);

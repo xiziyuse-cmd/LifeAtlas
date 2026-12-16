@@ -124,13 +124,20 @@ class HomeCalendarPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 5),
-          const Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 3,
             children: [
-              _MarkerLegend(color: Color(0xFF5FC3F2), label: '天气'),
-              SizedBox(width: 12),
-              _MarkerLegend(color: Color(0xFFFFB86B), label: '穿搭'),
-              SizedBox(width: 12),
-              _MarkerLegend(color: Color(0xFFC6A3FF), label: 'AI'),
+              const _MarkerLegend(color: Color(0xFF5FC3F2), label: '天气'),
+              const _MarkerLegend(color: Color(0xFFFFB86B), label: '穿搭'),
+              if (days.values.any((d) => d.meals.isNotEmpty))
+                const _MarkerLegend(color: Color(0xFF45A790), label: '厨房'),
+              if (days.values.any((d) => d.care.isNotEmpty))
+                const _MarkerLegend(color: Color(0xFFE7819A), label: '护肤'),
+              if (days.values.any(
+                (d) => d.textEntries.isNotEmpty || d.imagePaths.isNotEmpty,
+              ))
+                const _MarkerLegend(color: Color(0xFFC6A3FF), label: '随记'),
             ],
           ),
           const SizedBox(height: 6),
@@ -261,6 +268,8 @@ class _CalendarDay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final markerColors = <Color>[
+      if (data.meals.isNotEmpty) const Color(0xFF45A790),
+      if (data.care.isNotEmpty) const Color(0xFFE7819A),
       if (data.hasWeatherRecord) const Color(0xFF5FC3F2),
       if (data.hasOutfitRecord) const Color(0xFFFFB86B),
       if (data.textEntries.isNotEmpty || data.imagePaths.isNotEmpty)
@@ -374,6 +383,7 @@ class _SelectedDaySummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final summaryParts = <String>[
+      ...data.highlights,
       if (data.hasWeatherRecord)
         [
           if (data.weatherType != null && data.weatherType!.isNotEmpty)
@@ -413,7 +423,11 @@ class _SelectedDaySummary extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                data.hasAnyRecord ? '当天记录' : '暂无记录',
+                data.plannedMeals.isNotEmpty
+                    ? '菜单与记录'
+                    : data.hasAnyRecord
+                    ? '当天记录'
+                    : '',
                 style: TextStyle(
                   color: HomeCalendarPanel._secondaryText(context),
                   fontSize: 10,
@@ -423,9 +437,7 @@ class _SelectedDaySummary extends StatelessWidget {
           ),
           const SizedBox(height: 3),
           Text(
-            summaryParts.isEmpty
-                ? '这一天还没有天气、穿搭或 AI 记录'
-                : summaryParts.join(' · '),
+            summaryParts.isEmpty ? '暂无记录' : summaryParts.join(' · '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

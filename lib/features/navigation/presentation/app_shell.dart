@@ -259,6 +259,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onSearch: _openSearch,
           onReturnToHome: _maybeShowMajorUpdate,
           dataRevision: _wardrobeRevision,
+          kitchen: widget.controller.kitchenModuleEnabled,
+          skincare: widget.controller.skincareModuleEnabled,
+          outfits: widget.controller.outfitModuleEnabled,
         ),
       ),
       if (widget.controller.outfitModuleEnabled)
@@ -341,6 +344,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onDestinationSelected: (index) {
           setState(() {
             _selectedDestination = destinations[index].id;
+            if (_selectedDestination == 'home') _wardrobeRevision++;
           });
           _maybeShowMajorUpdate();
         },

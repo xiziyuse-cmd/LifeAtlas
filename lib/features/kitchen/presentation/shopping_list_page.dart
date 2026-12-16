@@ -8,9 +8,17 @@ import '../domain/kitchen_export.dart';
 import 'kitchen_export_page.dart';
 
 class ShoppingListPage extends StatefulWidget {
-  const ShoppingListPage({super.key, required this.repository, this.recipeIds});
+  const ShoppingListPage({
+    super.key,
+    required this.repository,
+    this.recipeIds,
+    this.menuServings,
+    this.menuStart,
+  });
   final KitchenRepository repository;
   final Set<int>? recipeIds;
+  final Map<int, int>? menuServings;
+  final String? menuStart;
 
   @override
   State<ShoppingListPage> createState() => _ShoppingListPageState();
@@ -18,15 +26,19 @@ class ShoppingListPage extends StatefulWidget {
 
 class _ShoppingListPageState extends State<ShoppingListPage> {
   List<Recipe> _recipes = [];
+  List<InventoryItem> _inventory = [];
   ShoppingListState _selection = const ShoppingListState();
   bool _loading = true;
   bool _saving = false;
   String? _error;
 
-  List<ShoppingListItem> _items(Set<int> ids, [Map<int, int>? servings]) =>
-      buildShoppingList(
-        _recipes.where((recipe) => ids.contains(recipe.id)),
-        servings: servings ?? _selection.servings,
+  List<ShoppingNeed> _items(Set<int> ids, [Map<int, int>? servings]) =>
+      compareShoppingList(
+        buildShoppingList(
+          _recipes.where((recipe) => ids.contains(recipe.id)),
+          servings: servings ?? _selection.servings,
+        ),
+        _inventory,
       );
 
   @override
@@ -43,14 +55,22 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     try {
       final recipes = await widget.repository.listRecipes();
       final saved = await widget.repository.loadShoppingList();
+      final inventory = await widget.repository.listInventory();
       if (!mounted) return;
       _recipes = recipes;
+      _inventory = inventory;
       final ids = (widget.recipeIds ?? saved.recipeIds).intersection(
         recipes.map((r) => r.id).whereType<int>().toSet(),
       );
-      final servings = {for (final id in ids) id: saved.portions(id)};
+      final servings = {
+        for (final id in ids)
+          id: widget.menuServings?[id] ?? saved.portions(id),
+      };
       final validKeys = _items(ids, servings).map((item) => item.key).toSet();
       final selection = ShoppingListState(
+        menuStart:
+            widget.menuStart ??
+            (widget.recipeIds == null ? saved.menuStart : null),
         recipeIds: ids,
         servings: servings,
         prepared: saved.prepared.intersection(validKeys),
@@ -88,7 +108,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     final selected = await showDialog<Set<int>>(
       context: context,
       builder: (_) =>
-          _RecipePicker(recipes: _recipes, selected: _selection.recipeIds),
+          RecipePicker(recipes: _recipes, selected: _selection.recipeIds),
     );
     if (selected == null || !mounted) return;
     final keys = _items(selected).map((item) => item.key).toSet();
@@ -122,8 +142,13 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
   @override
   Widget build(BuildContext context) {
     final items = _items(_selection.recipeIds);
-    final foods = items.where((item) => !item.seasoning).toList();
-    final spices = items.where((item) => item.seasoning).toList();
+    final foods = items
+        .where((item) => !item.seasoning && !item.enough)
+        .toList();
+    final spices = items
+        .where((item) => item.seasoning && !item.enough)
+        .toList();
+    final enough = items.where((item) => item.enough).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('购物清单'),
@@ -137,7 +162,11 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
               context,
               MaterialPageRoute(
                 builder: (_) => KitchenExportPage(
-                  document: KitchenExport.shopping(_recipes, _selection),
+                  document: KitchenExport.shopping(
+                    _recipes,
+                    _selection,
+                    inventory: _inventory,
+                  ),
                   asImage: value == 'image',
                   allowText: true,
                 ),
@@ -174,32 +203,38 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
                   ),
                 if (_selection.recipeIds.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  const Text('制作份数 · 以菜谱原始用量为一份'),
+                  Text(
+                    _selection.menuStart == null
+                        ? '制作份数 · 以菜谱原始用量为一份'
+                        : '按未做菜单汇总 · 如需改份数，请返回菜单',
+                  ),
                   for (final recipe in _recipes.where(
                     (r) => _selection.recipeIds.contains(r.id),
                   ))
                     Row(
                       children: [
                         Expanded(child: Text(recipe.name)),
-                        IconButton(
-                          key: ValueKey('servings-minus-${recipe.id}'),
-                          tooltip: '减少${recipe.name}份数',
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed:
-                              _saving || _selection.portions(recipe.id!) <= 1
-                              ? null
-                              : () => _changeServings(recipe.id!, -1),
-                        ),
+                        if (_selection.menuStart == null)
+                          IconButton(
+                            key: ValueKey('servings-minus-${recipe.id}'),
+                            tooltip: '减少${recipe.name}份数',
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed:
+                                _saving || _selection.portions(recipe.id!) <= 1
+                                ? null
+                                : () => _changeServings(recipe.id!, -1),
+                          ),
                         Text('${_selection.portions(recipe.id!)}份'),
-                        IconButton(
-                          key: ValueKey('servings-plus-${recipe.id}'),
-                          tooltip: '增加${recipe.name}份数',
-                          icon: const Icon(Icons.add_circle_outline),
-                          onPressed:
-                              _saving || _selection.portions(recipe.id!) >= 99
-                              ? null
-                              : () => _changeServings(recipe.id!, 1),
-                        ),
+                        if (_selection.menuStart == null)
+                          IconButton(
+                            key: ValueKey('servings-plus-${recipe.id}'),
+                            tooltip: '增加${recipe.name}份数',
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed:
+                                _saving || _selection.portions(recipe.id!) >= 99
+                                ? null
+                                : () => _changeServings(recipe.id!, 1),
+                          ),
                       ],
                     ),
                 ],
@@ -212,28 +247,40 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
                   const Center(child: Text('所选菜谱暂无食材或调料'))
                 else ...[
                   Text(
-                    '已准备 ${items.where((item) => _selection.prepared.contains(item.key)).length}/${items.length}',
+                    '已准备 ${items.where((item) => item.enough || _selection.prepared.contains(item.key)).length}/${items.length}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Column(
-                        children: [
-                          for (final item in foods) _row(item),
-                          if (foods.isNotEmpty && spices.isNotEmpty)
-                            const Divider(
-                              height: 24,
-                              thickness: 0.7,
-                              indent: 16,
-                              endIndent: 16,
-                            ),
-                          for (final item in spices) _row(item),
-                        ],
+                  if (foods.isNotEmpty || spices.isNotEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(
+                          children: [
+                            for (final item in foods) _row(item),
+                            if (foods.isNotEmpty && spices.isNotEmpty)
+                              const Divider(
+                                height: 24,
+                                thickness: 0.7,
+                                indent: 16,
+                                endIndent: 16,
+                              ),
+                            for (final item in spices) _row(item),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  if (enough.isNotEmpty)
+                    ExpansionTile(
+                      title: Text('库存足够 · ${enough.length} 项'),
+                      children: [
+                        for (final item in enough)
+                          ListTile(
+                            title: Text(item.name),
+                            subtitle: Text(item.description),
+                          ),
+                      ],
+                    ),
                 ],
                 if (_saving) const LinearProgressIndicator(),
               ],
@@ -241,7 +288,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     );
   }
 
-  Widget _row(ShoppingListItem item) {
+  Widget _row(ShoppingNeed item) {
     final checked = _selection.prepared.contains(item.key);
     final color = checked
         ? Colors.grey.shade400
@@ -252,6 +299,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
       _save(
         ShoppingListState(
           recipeIds: _selection.recipeIds,
+          menuStart: _selection.menuStart,
           prepared: prepared,
           servings: _selection.servings,
         ),
@@ -259,7 +307,7 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
     }
 
     return Semantics(
-      label: '${item.name} ${item.quantity}',
+      label: '${item.name} ${item.description} ${item.result}',
       checked: checked,
       child: InkWell(
         onTap: _saving ? null : toggle,
@@ -274,15 +322,34 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
               ),
               Expanded(
                 flex: 3,
-                child: Text(item.name, style: TextStyle(color: color)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.name, style: TextStyle(color: color)),
+                    Text(
+                      item.description,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 flex: 2,
-                child: Text(
-                  item.quantity,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(color: color),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (item.shortage != null)
+                      Text(
+                        '还需买',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
+                    Text(
+                      item.purchaseText,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(color: color),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -293,16 +360,20 @@ class _ShoppingListPageState extends State<ShoppingListPage> {
   }
 }
 
-class _RecipePicker extends StatefulWidget {
-  const _RecipePicker({required this.recipes, required this.selected});
+class RecipePicker extends StatefulWidget {
+  const RecipePicker({
+    super.key,
+    required this.recipes,
+    required this.selected,
+  });
   final List<Recipe> recipes;
   final Set<int> selected;
 
   @override
-  State<_RecipePicker> createState() => _RecipePickerState();
+  State<RecipePicker> createState() => RecipePickerState();
 }
 
-class _RecipePickerState extends State<_RecipePicker> {
+class RecipePickerState extends State<RecipePicker> {
   late final Set<int> _selected = {...widget.selected};
   String _query = '';
 

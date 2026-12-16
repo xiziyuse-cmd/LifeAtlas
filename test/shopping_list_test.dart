@@ -39,7 +39,8 @@ class _Repository extends KitchenRepository {
   @override
   Future<List<Recipe>> listRecipes() async => recipes;
   @override
-  Future<List<InventoryItem>> listInventory() async => [];
+  Future<List<InventoryItem>> listInventory() async => stock;
+  List<InventoryItem> stock = [];
   @override
   Future<ShoppingListState> loadShoppingList() async => state;
   @override
@@ -58,6 +59,115 @@ class _Ai implements KitchenAiService {
 }
 
 void main() {
+  final now = DateTime(2026, 12, 15);
+  InventoryItem batch(
+    String name,
+    double amount,
+    String unit, {
+    DateTime? expires,
+  }) => InventoryItem(
+    name: name,
+    amount: amount,
+    unit: unit,
+    updatedAt: now,
+    expireDate: expires,
+  );
+  test(
+    'merge portions, exclude expired and empty lots, share quantities only once',
+    () {
+      final needs = compareShoppingList(
+        buildShoppingList(_recipes, servings: {1: 2, 2: 3}),
+        [
+          batch('鸡肉', 0.4, '千克'),
+          batch('鸡肉', 50, '克', expires: now),
+          batch('鸡肉', 200, 'g', expires: DateTime(2026, 12, 14)),
+          batch('鸡肉', 0, 'g'),
+          batch('土豆', 0.5, 'kg'),
+          batch('盐', 1, '包'),
+        ],
+        now: now,
+      );
+      expect(needs.first.description, '需要 650g · 库存 450g');
+      expect(needs.first.result, '还需买 200g');
+      expect(needs[1].enough, isTrue);
+      expect(needs[2].result, '用量待补');
+      expect(needs[3].result, '单位待核对');
+      expect(needs.first.key, isNot(needs.first.item.key));
+    },
+  );
+  test(
+    'shared ingredient and seasoning allocations, mixed volume, unknown totals',
+    () {
+      final items = buildShoppingList(const [
+        Recipe(
+          name: '汤',
+          materials: [
+            RecipeMaterial(name: '水', amount: 250, unit: 'ml'),
+            RecipeMaterial(name: '水', amount: 0.5, unit: '升'),
+            RecipeMaterial(name: '糖', amount: 10, unit: 'g'),
+            RecipeMaterial(name: '糖', unit: 'g'),
+          ],
+          seasonings: [RecipeMaterial(name: '水', amount: 50, unit: '毫升')],
+        ),
+      ]);
+      final needs = compareShoppingList(items, [
+        batch('水', 0.7, 'L'),
+        batch('糖', 5, 'g'),
+      ]);
+      expect(needs[0].enough, isTrue);
+      expect(needs[1].shortage, 0.05);
+      expect(needs[2].result, '至少还需 5g · 用量待补');
+      expect(needs.last.shortage, 50);
+    },
+  );
+  testWidgets(
+    'purchase quantity, text export and stale ticks track inventory',
+    (tester) async {
+      final repo = _Repository()
+        ..recipes = [
+          const Recipe(
+            id: 9,
+            name: '蒸蛋',
+            materials: [RecipeMaterial(name: '鸡蛋', amount: 3, unit: '个')],
+          ),
+        ]
+        ..state = const ShoppingListState(recipeIds: {9}, servings: {9: 2})
+        ..stock = [batch('鸡蛋', 4, '个')];
+      Future<void> open() async {
+        await tester.pumpWidget(
+          MaterialApp(home: ShoppingListPage(repository: repo)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('需要 6个 · 库存 4个'), findsOneWidget);
+      expect(find.text('2个'), findsOneWidget);
+      await tester.tap(find.byTooltip('导出清单'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导出文字'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        contains('库存 4个，还需买 2个'),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('鸡蛋'));
+      await tester.pumpAndSettle();
+      expect(repo.state.prepared, isNotEmpty);
+      await tester.pumpWidget(const SizedBox());
+      repo.stock = [batch('鸡蛋', 3, '个')];
+      await open();
+      expect(repo.state.prepared, isEmpty);
+      expect(find.text('3个'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      repo.stock = [batch('鸡蛋', 6, '个')];
+      await open();
+      expect(find.text('库存足够 · 1 项'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+    },
+  );
   testWidgets(
     'text export snapshots current portions and ticks without changing saved list',
     (tester) async {

@@ -132,3 +132,13 @@ Future<void> upgradeKitchenSchemaToV13(Database db) async {
     "UPDATE recipe SET source_type='personal' WHERE source_type='preset'",
   );
 }
+
+Future<void> upgradeKitchenSchemaToV15(Database db) async {
+  await db.execute('''CREATE TABLE IF NOT EXISTS meal_plan (
+    day TEXT NOT NULL, recipe_id INTEGER NOT NULL, portions INTEGER NOT NULL CHECK(portions BETWEEN 1 AND 99),
+    PRIMARY KEY(day, recipe_id))''');
+  await db.execute('''CREATE TABLE IF NOT EXISTS meal_log (
+    entry_id TEXT PRIMARY KEY, day TEXT NOT NULL, recipe_id INTEGER NOT NULL,
+    name TEXT NOT NULL, detail TEXT NOT NULL)''');
+  await db.execute('CREATE INDEX IF NOT EXISTS meal_log_day ON meal_log(day)');
+}

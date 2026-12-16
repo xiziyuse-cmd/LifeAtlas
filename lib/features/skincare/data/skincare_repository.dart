@@ -231,6 +231,32 @@ class SkincareRepository {
     );
   }
 
+  Future<void> completePeriod(DateTime day, String period) async {
+    if (skinDate(day) != skinDate(DateTime.now()) ||
+        !['am', 'pm'].contains(period)) {
+      throw StateError('请返回今天的护理计划');
+    }
+    final current = await start(day, period);
+    if (current.finished) return;
+    if (current.states.length != current.steps.length ||
+        current.states.isEmpty) {
+      throw StateError('护理记录不完整');
+    }
+    await progress(
+      SkinExecution(
+        date: current.date,
+        period: current.period,
+        planId: current.planId,
+        steps: current.steps,
+        states: [
+          for (final value in current.states)
+            value == 'pending' ? 'done' : value,
+        ],
+        updated: DateTime.now().toIso8601String(),
+      ),
+    );
+  }
+
   /// Stable read interface for future native widgets.
   Future<Map<String, dynamic>> todaySummary() async {
     final plan = await activePlan();

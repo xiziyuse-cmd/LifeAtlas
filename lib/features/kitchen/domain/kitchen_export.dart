@@ -47,24 +47,32 @@ class KitchenExport {
 
   factory KitchenExport.shopping(
     Iterable<Recipe> recipes,
-    ShoppingListState state,
-  ) {
+    ShoppingListState state, {
+    List<InventoryItem> inventory = const [],
+  }) {
     final selected = recipes
         .where((r) => state.recipeIds.contains(r.id))
         .toList();
-    final items = buildShoppingList(selected, servings: state.servings);
+    final items = compareShoppingList(
+      buildShoppingList(selected, servings: state.servings),
+      inventory,
+    );
     String group(bool seasoning) => items
         .where((i) => i.seasoning == seasoning)
         .map(
           (i) =>
-              '[${state.prepared.contains(i.key) ? '已准备' : '待准备'}] ${i.name}  ${i.quantity}',
+              '[${i.enough
+                  ? '库存足够'
+                  : state.prepared.contains(i.key)
+                  ? '已准备'
+                  : '待准备'}] ${i.summary}',
         )
         .join('\n');
     return KitchenExport(
       title: '购物清单',
       sections: [
         '菜谱与份数\n${selected.map((r) => '${r.name} × ${state.portions(r.id!)}份').join('\n')}',
-        '已准备 ${items.where((i) => state.prepared.contains(i.key)).length}/${items.length}',
+        '已准备 ${items.where((i) => i.enough || state.prepared.contains(i.key)).length}/${items.length}',
         '食材\n${group(false).isEmpty ? '无' : group(false)}',
         '调料\n${group(true).isEmpty ? '无' : group(true)}',
       ],

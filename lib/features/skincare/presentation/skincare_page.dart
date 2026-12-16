@@ -31,7 +31,82 @@ class SkincarePageState extends State<SkincarePage>
   List<SkinProduct> products = [];
   List<SkinExecution> history = [];
   DateTime date = DateTime.now();
-  bool loading = true, generating = false;
+  bool loading = true, generating = false, completing = false;
+  String _openedDay = skinDate(DateTime.now());
+  List<String> changes = [];
+  Future<void> complete(String period) async {
+    if (completing) return;
+    setState(() => completing = true);
+    try {
+      await widget.repository.completePeriod(date, period);
+      await reload();
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = e is StateError ? e.message : '保存护理记录失败');
+      }
+    } finally {
+      if (mounted) setState(() => completing = false);
+    }
+  }
+
+  Future<void> logChange() async {
+    final day = skinDate(DateTime.now());
+    final selected = changes.toSet();
+    final value = await showDialog<List<String>>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('今天的肤况变化'),
+          scrollable: true,
+          content: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final tag in const [
+                '好转',
+                '干燥',
+                '出油',
+                '泛红',
+                '刺痛',
+                '脱皮',
+                '长痘',
+                '闭口',
+              ])
+                FilterChip(
+                  label: Text(tag),
+                  selected: selected.contains(tag),
+                  onSelected: (on) => refresh(() {
+                    if (on) {
+                      selected.add(tag);
+                    } else {
+                      selected.remove(tag);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, selected.toList()),
+              child: Text(selected.isEmpty ? '清除' : '保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (value == null || !mounted) return;
+    try {
+      await widget.repository.saveSetting('change/$day', value);
+      if (mounted) await reload();
+    } catch (_) {
+      if (mounted) setState(() => error = '肤况变化保存失败');
+    }
+  }
+
   String? error;
   String? aiPlanError;
   @override
@@ -55,12 +130,21 @@ class SkincarePageState extends State<SkincarePage>
   Future<void> reload() async {
     try {
       await widget.repository.importCatalog();
+      final now = DateTime.now();
+      final currentChanges = strings(
+        await widget.repository.setting('change/${skinDate(now)}'),
+      );
       final p = await widget.repository.profile(),
           active = await widget.repository.activePlan();
       final items = await widget.repository.products(),
           records = await widget.repository.history();
       if (mounted) {
         setState(() {
+          if (_openedDay != skinDate(now)) {
+            date = now;
+            _openedDay = skinDate(now);
+          }
+          changes = currentChanges;
           profile = p;
           plan = active;
           products = items;
@@ -349,7 +433,7 @@ class SkincarePageState extends State<SkincarePage>
             ],
           ),
           const SizedBox(height: 12),
-          if (profile != null && profile!.goals.isNotEmpty)
+          if (plan == null && profile != null && profile!.goals.isNotEmpty)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -420,6 +504,119 @@ class SkincarePageState extends State<SkincarePage>
               ),
             ),
           if (plan != null) ...[
+            if (skinDate(date) != skinDate(today))
+              TextButton(
+                onPressed: () => setState(() => date = today),
+                child: const Text('返回今天'),
+              ),
+            section('${skinDate(date)} 的护理', const SizedBox.shrink()),
+            for (final period
+                in (today.hour < 12 ? ['am', 'pm'] : ['pm', 'am']))
+              Builder(
+                builder: (context) {
+                  final steps = plan!.steps(date, period);
+                  final record = history
+                      .where(
+                        (e) => e.date == skinDate(date) && e.period == period,
+                      )
+                      .firstOrNull;
+                  final visible = record?.steps ?? steps;
+                  if (visible.isEmpty) return const SizedBox.shrink();
+                  final isToday = skinDate(date) == skinDate(today);
+                  final finished = record?.finished == true;
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                period == 'am'
+                                    ? Icons.wb_sunny_outlined
+                                    : Icons.nightlight_outlined,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  period == 'am' ? '早间护理' : '晚间护理',
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                              ),
+                              if (record != null &&
+                                  record.states.any((s) => s != 'pending'))
+                                Text(record.status),
+                            ],
+                          ),
+                          for (final (i, step) in visible.indexed)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${i + 1}. ${step.name}${record?.states[i] == 'skipped' ? ' · 已跳过' : ''}',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleSmall,
+                                  ),
+                                  Text(
+                                    [step.amount, step.area, step.note]
+                                        .where((s) => s.trim().isNotEmpty)
+                                        .join(' · '),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (isToday && !finished) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                TextButton(
+                                  onPressed: completing || invalid.isNotEmpty
+                                      ? null
+                                      : () => startPeriod(period),
+                                  child: Text(record == null ? '开始护理' : '继续护理'),
+                                ),
+                                FilledButton.tonal(
+                                  key: ValueKey('complete-$period'),
+                                  onPressed: completing || invalid.isNotEmpty
+                                      ? null
+                                      : () => complete(period),
+                                  child: Text(
+                                    record?.states.contains('skipped') == true
+                                        ? '完成剩余步骤'
+                                        : '一键完成',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ] else if (record != null)
+                            TextButton(
+                              onPressed: () => showHistory(record),
+                              child: Text(finished ? '查看完成记录' : '查看记录'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            if (skinDate(date) == skinDate(today))
+              TextButton.icon(
+                onPressed: logChange,
+                icon: const Icon(Icons.edit_note),
+                label: Text(changes.isEmpty ? '记录肤况变化' : changes.join(' · ')),
+              ),
             section('本周护理', const SizedBox.shrink()),
             SizedBox(
               height: 94,
@@ -458,7 +655,10 @@ class SkincarePageState extends State<SkincarePage>
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           Text(
-                            records.any((e) => e.finished)
+                            records.any(
+                                  (e) =>
+                                      e.finished && e.states.contains('done'),
+                                )
                                 ? '✓'
                                 : special
                                 ? '护理'
@@ -472,70 +672,6 @@ class SkincarePageState extends State<SkincarePage>
                 },
               ),
             ),
-            section('${skinDate(date)} 的护理', const SizedBox.shrink()),
-            for (final period
-                in (today.hour < 12 ? ['am', 'pm'] : ['pm', 'am']))
-              Builder(
-                builder: (context) {
-                  final steps = plan!.steps(date, period);
-                  final record = history
-                      .where(
-                        (e) => e.date == skinDate(date) && e.period == period,
-                      )
-                      .firstOrNull;
-                  return Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                period == 'am'
-                                    ? Icons.wb_sunny_outlined
-                                    : Icons.nightlight_outlined,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                period == 'am' ? '早间护理' : '晚间护理',
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const Spacer(),
-                              Text(record?.status ?? '未开始'),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            (record?.steps ?? steps)
-                                .map((s) => s.name)
-                                .join(' → '),
-                          ),
-                          const SizedBox(height: 16),
-                          if (skinDate(date) == skinDate(today))
-                            FilledButton(
-                              onPressed: steps.isEmpty || invalid.isNotEmpty
-                                  ? null
-                                  : () => startPeriod(period),
-                              child: Text(
-                                record?.finished == true
-                                    ? '查看完成记录'
-                                    : record == null
-                                    ? '开始护理'
-                                    : '继续护理',
-                              ),
-                            )
-                          else if (record != null)
-                            TextButton(
-                              onPressed: () => showHistory(record),
-                              child: const Text('查看记录'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
           ],
           section(
             '我的护肤柜',
@@ -611,7 +747,7 @@ class SkincarePageState extends State<SkincarePage>
           section(
             '最近护理记录',
             Text(
-              '${history.where((e) => e.finished && e.date.compareTo(skinDate(week)) >= 0).length} 次 / 本周',
+              '${history.where((e) => e.finished && e.states.contains('done') && e.date.compareTo(skinDate(week)) >= 0).length} 次 / 本周',
             ),
           ),
           if (history.isEmpty) const Text('开始护理后，进度会保存在这里。'),
